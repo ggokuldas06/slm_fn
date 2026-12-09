@@ -1,0 +1,13 @@
+# Shared-GPU mode: the box's GPU also runs a company service (llama-server, ~8.8 GB).
+# We never stop it, so training must fit in what is left (~7 GB):
+#   4-bit base (QLoRA), batch 2 x accumulation 16 (= same effective batch 32 as r32_e2).
+# Same LoRA r=32 / 2 epochs as r32_e2; slower per step, and it shares GPU compute with the service.
+base: base.yaml
+run_name: shared_qlora_r32_e2
+min_free_vram_gb: 6
+model:
+  load_in_4bit: true
+training:
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 4
+  gradient_accumulation_steps: 16

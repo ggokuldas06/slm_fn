@@ -47,7 +47,7 @@ def classify(exc: BaseException) -> tuple[str, str, str]:
         return (
             "GPU_BUSY",
             "vLLM could not reserve its share of GPU memory: another process holds VRAM",
-            "stop the other GPU process (see nvidia-smi; usually the vLLM service) or lower gpu_memory_utilization in the eval config",
+            "another service holds VRAM (do NOT stop it; ask its owner): lower gpu_memory_utilization in the eval config or run in a free window",
         )
     if name == "OutOfMemoryError" or "CUDA out of memory" in text:
         return (

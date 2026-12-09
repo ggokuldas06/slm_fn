@@ -201,7 +201,7 @@ def check_vram(cfg: dict) -> None:
         raise PipelineError(
             "GPU_BUSY",
             f"only {free_gb:.1f} GB VRAM free, need {need} GB. GPU users: {listing}",
-            "stop the other GPU process (e.g. the vLLM service: sudo systemctl stop <service> / docker stop <container>) and rerun",
+            "the GPU is shared with a company service: do NOT stop it; ask its owner for a free window, or use the low-VRAM config (configs/train/r32_e2_qlora.yaml)",
         )
 
 

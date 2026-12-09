@@ -85,7 +85,7 @@ def check_torch(allow_cpu: bool, min_free_gb: float, bench: bool) -> None:
     proc_txt = "; ".join(f"pid {p} uses {mb} MiB: {cmd}" for p, mb, cmd in procs if p != os.getpid())
     status = PASS if free_gb >= min_free_gb else FAIL
     add("vram_free", status, f"{free_gb:.1f} / {total_gb:.1f} GB free (need >= {min_free_gb})" + (f" | other GPU processes: {proc_txt}" if proc_txt else ""),
-        "" if status == PASS else "stop the process(es) above (likely the vLLM service) before training/eval")
+        "" if status == PASS else "GPU is shared with a company service: do NOT stop it; ask its owner for a free window, or lower memory use (QLoRA config / gpu_memory_utilization)")
 
     if bench:
         try:

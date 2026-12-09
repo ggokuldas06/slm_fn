@@ -29,7 +29,7 @@ else
   echo "nvidia-smi: MISSING (no NVIDIA driver visible)"
 fi
 
-sec "What is running vLLM (so we know how to stop/restart it)"
+sec "Other GPU / inference services (read-only: just so we know what shares the GPU)"
 (have systemctl && systemctl list-units --type=service --no-pager 2>/dev/null | grep -iE 'vllm|llm|inference' ) || echo "systemd services: none matching"
 (have docker && docker ps --format '{{.Names}}  {{.Image}}  {{.Status}}' 2>/dev/null) || echo "docker ps: not available / no permission"
 ps -eo pid,user,etime,cmd 2>/dev/null | grep -iE '[v]llm' | cut -c1-200 || echo "no vllm processes"

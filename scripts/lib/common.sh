@@ -18,6 +18,7 @@ export PROJECT_ROOT
 cd "$PROJECT_ROOT"
 
 export PYTHONUNBUFFERED=1
+export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"  # less fragmentation when VRAM is tight
 export PYTHONPATH="$PROJECT_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 export TOKENIZERS_PARALLELISM=false
 export HF_HUB_ENABLE_HF_TRANSFER="${HF_HUB_ENABLE_HF_TRANSFER:-0}"
@@ -133,7 +134,7 @@ diagnose() {
     return
   fi
   if grep -qiE 'less than desired GPU memory utilization|Free memory on device .* is less than' "$LOG_FILE"; then
-    echo "GPU_BUSY|vLLM could not reserve GPU memory (another process holds VRAM)|stop the other GPU process (nvidia-smi shows it; usually the vLLM service) or lower gpu_memory_utilization in the eval config"
+    echo "GPU_BUSY|vLLM could not reserve GPU memory (another process holds VRAM)|another service holds VRAM (do NOT stop it; ask its owner): lower gpu_memory_utilization in the eval config or run in a free window"
   elif grep -qiE 'CUDA out of memory|OutOfMemoryError' "$LOG_FILE"; then
     echo "CUDA_OOM|GPU ran out of memory|lower per_device_train_batch_size (raise gradient_accumulation_steps to keep the effective batch), lower max_seq_len, or set load_in_4bit: true. Check nothing else (vLLM) is using the GPU: nvidia-smi"
   elif grep -qiE 'no CUDA GPUs are available|CUDA driver version is insufficient|Found no NVIDIA driver|torch.cuda.is_available\(\) *= *False' "$LOG_FILE"; then

@@ -80,3 +80,20 @@ def test_vllm_trims_overlong_prompts(fake_vllm):
     be = VLLMBackend({"model": "x", "max_model_len": 128})
     be.chat([[{"role": "user", "content": "word " * 500}]], max_tokens=32)
     assert len(calls["prompts"][-1][0]["prompt_token_ids"]) <= 128 - 32 - 8
+
+
+def test_gpu_budget_caps_vllm_share(monkeypatch):
+    import torch
+
+    from src.eval import backends
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda i=0: (7 * 2**30, 16 * 2**30))
+    monkeypatch.setenv("GPU_BUDGET_GB", "6.5")
+    kw = {"gpu_memory_utilization": 0.85, "enforce_eager": False}
+    backends._apply_gpu_budget(kw)
+    assert abs(kw["gpu_memory_utilization"] - 6.5 / 16) < 1e-3 and kw["enforce_eager"] is True
+
+    monkeypatch.delenv("GPU_BUDGET_GB")
+    kw = {"gpu_memory_utilization": 0.85, "enforce_eager": False}
+    backends._apply_gpu_budget(kw)
+    assert kw == {"gpu_memory_utilization": 0.85, "enforce_eager": False}

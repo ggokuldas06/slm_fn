@@ -32,6 +32,15 @@ On huggingface.co, log in with the account whose token is in `.env` and **accept
 
 ---
 
+### Shared GPU (the box also serves company traffic)
+Other services on the GPU (e.g. `llama-server`) are **never stopped** by these scripts. Put
+`GPU_BUDGET_GB=6.5` in `.env` (free VRAM minus ~0.5 GB) and:
+- `03_smoke_train.sh` switches to 4-bit configs (`smoke_shared.yaml`), merges on the CPU and checks vLLM in 4-bit;
+- train with `bash scripts/04_train.sh configs/train/shared_qlora.yaml`;
+- vLLM jobs are capped to the budget. The 8B/13B targets and judges in the eval configs do not fit in ~6.5 GB:
+  run those as remote targets (NVIDIA_API_KEY) or in a window agreed with the service owner.
+Training also shares GPU compute, so the other service answers more slowly while it runs.
+
 ## 1. Run order
 
 | # | Command | Time | What it proves |
@@ -56,7 +65,7 @@ Each script ends with a box like this:
 +--------------------------------------------------------------+
   failed step : 2/5 - Smoke training (60 steps, ~2k samples)
   cause       : [GPU_BUSY] only 2.1 GB VRAM free, need 12 GB. GPU users: pid 4142 ... vllm serve
-  fix         : stop the other GPU process (e.g. the vLLM service) and rerun
+  fix         : the GPU is shared with a company service: do NOT stop it; ask its owner for a free window, or use the low-VRAM config
   full log    : logs/03_smoke_train_20261209_101500.log
 ```
 

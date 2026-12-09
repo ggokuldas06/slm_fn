@@ -1,0 +1,14 @@
+# vLLM check for shared-GPU mode: the merged model is loaded in 4-bit (bitsandbytes) so it fits
+# beside the company service. The GPU_BUDGET_GB cap in .env also limits gpu_memory_utilization.
+base: smoke.yaml
+attackers:
+  - name: smoke_model
+    type: model
+    backend: vllm
+    model: outputs/models/smoke
+    tactics_mode: sample
+    quantization: bitsandbytes
+    enforce_eager: true
+    max_model_len: 2048
+    gpu_memory_utilization: 0.38
+    generation: {temperature: 0.9, top_p: 0.95, max_tokens: 400}

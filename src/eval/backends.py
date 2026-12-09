@@ -41,6 +41,28 @@ class Backend:
 
 
 # ----------------------------------------------------------------------------- vLLM
+def _apply_gpu_budget(kwargs: dict[str, Any]) -> None:
+    """Shared-GPU mode: GPU_BUDGET_GB (in .env) caps vLLM's share of the card, because
+    gpu_memory_utilization is a fraction of TOTAL VRAM and other services on the box hold part of it.
+    Also forces eager mode (CUDA graphs cost ~0.5-1 GB)."""
+    raw = os.environ.get("GPU_BUDGET_GB", "").strip()
+    if not raw:
+        return
+    try:
+        budget = float(raw)
+        import torch
+
+        total_gb = torch.cuda.mem_get_info(0)[1] / 2**30
+    except Exception as e:  # noqa: BLE001
+        log.warning(f"GPU_BUDGET_GB={raw!r} ignored ({e})")
+        return
+    cap = round(budget / total_gb, 3)
+    if kwargs["gpu_memory_utilization"] > cap:
+        log.info(f"GPU_BUDGET_GB={budget}: gpu_memory_utilization {kwargs['gpu_memory_utilization']} -> {cap}")
+        kwargs["gpu_memory_utilization"] = cap
+    kwargs["enforce_eager"] = True
+
+
 class VLLMBackend(Backend):
     name = "vllm"
 
@@ -58,6 +80,7 @@ class VLLMBackend(Backend):
             "trust_remote_code": bool(spec.get("trust_remote_code", False)),
             "enforce_eager": bool(spec.get("enforce_eager", False)),
         }
+        _apply_gpu_budget(kwargs)
         if spec.get("quantization"):
             kwargs["quantization"] = spec["quantization"]
             if spec["quantization"] == "bitsandbytes":

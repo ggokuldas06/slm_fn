@@ -9,7 +9,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 ONLY=""
 [[ "${1:-}" == "--only" ]] && ONLY="${2:-}"
-MIN_VRAM="${MIN_FREE_VRAM_GB:-13}"
+# shared-GPU mode (GPU_BUDGET_GB in .env): only require what our jobs will use
+MIN_VRAM="${MIN_FREE_VRAM_GB:-${GPU_BUDGET_GB:-13}}"
 
 init_script "01_preflight" 3
 NEXT_HINT="bash scripts/02_prepare_data.sh"

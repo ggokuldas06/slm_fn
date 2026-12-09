@@ -76,14 +76,14 @@ make_venv() {
     uv pip freeze > "$lock"
     log_ok "froze exact versions -> $lock (commit this file)"
   fi
-  # Dashboard client (Trackio): installed separately and constrained to the versions already
+  # Dashboard client (W&B): installed separately and constrained to the versions already
   # installed, so it can never up/downgrade vLLM's or Unsloth's pinned packages.
   local cons; cons=$(mktemp)
   uv pip freeze > "$cons"
-  if uv pip install -q "trackio>=0.40" --constraint "$cons"; then
-    log_ok "trackio (dashboard) installed in .venv-${name}"
+  if uv pip install -q "wandb>=0.19" --constraint "$cons"; then
+    log_ok "wandb (dashboard) installed in .venv-${name}"
   else
-    log_warn "trackio could not be installed without changing pinned packages in .venv-${name}: dashboard disabled there (everything else works)"
+    log_warn "wandb could not be installed without changing pinned packages in .venv-${name}: dashboard disabled there (everything else works)"
   fi
   rm -f "$cons"
   deactivate
@@ -105,10 +105,9 @@ for m in mods:
         bad.append(m)
         print(f"    {m:<14} FAILED: {type(e).__name__}: {str(e)[:160]}")
 try:
-    import trackio
-    print(f"    {'trackio':<14} {trackio.__version__}")
+    print(f"    {'wandb':<14} {importlib.import_module('wandb').__version__}")
 except Exception as e:
-    print(f"    {'trackio':<14} not available ({type(e).__name__}) - dashboard disabled, training unaffected")
+    print(f"    {'wandb':<14} not available ({type(e).__name__}) - dashboard disabled, training unaffected")
 import shutil, subprocess, torch
 print(f"    torch CUDA build {torch.version.cuda}; cuda available = {torch.cuda.is_available()}")
 if torch.cuda.is_available():

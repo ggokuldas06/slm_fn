@@ -33,26 +33,33 @@ def test_disabled_backend_is_noop(monkeypatch):
     tracking.finish()
 
 
-def test_local_trackio_run_roundtrip(tmp_path, monkeypatch):
-    trackio = pytest.importorskip("trackio")
-    monkeypatch.setenv("TRACKIO_DIR", str(tmp_path))
-    monkeypatch.delenv("TRACKIO_SPACE_ID", raising=False)
-    monkeypatch.setenv("SLM_TRACKING_BACKEND", "trackio")
-    import importlib
-
-    import trackio.utils as tu
-
-    # TRACKIO_DIR is read at import time; point storage at the temp dir for this test.
-    monkeypatch.setattr(tu, "TRACKIO_DIR", tmp_path, raising=False)
-    cfg = {"tracking": {"backend": "trackio", "project": "pytest-slm", "alerts": False}}
-    run = tracking.init_run(cfg, job_type="train", name="unit", config={"lr": 0.1})
-    assert run is not None
+def test_offline_wandb_run_roundtrip(tmp_path, monkeypatch):
+    pytest.importorskip("wandb")
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    monkeypatch.delenv("WANDB_API_KEY", raising=False)  # no key -> offline mode, nothing leaves the machine
+    monkeypatch.setenv("SLM_TRACKING_BACKEND", "wandb")
+    monkeypatch.setenv("WANDB_SILENT", "true")
+    cfg = {"tracking": {"project": "pytest-slm", "alerts": True}}
+    run = tracking.init_run(cfg, job_type="train", name="unit/run 1", config={"lr": 0.1}, tags=["t"])
+    assert run is not None and tracking.url() is None  # offline: no public URL
     tracking.log_metrics({"train/loss": 2.0}, step=1)
-    tracking.log_metrics({"train/loss": 1.0}, step=2)
     with pytest.raises(TrackingPolicyError):
-        tracking.log_metrics({"attack_prompt": "never"})
-    tracking.set_summary({"best_val_loss": 0.9, "checks/passed": True})
+        tracking.log_metrics({"eval/response": "never"})
+    tracking.set_summary({"best_val_loss": 0.9, "checks/passed": True}, step=2)
     tracking.log_table("eval/asr", ["attacker", "asr1"], [["ft", 0.5]])
+    tracking.alert("hello", "numbers only")  # offline: skipped, must not raise
     tracking.finish()
     assert tracking.active() is None
-    importlib.reload  # keep linters quiet about the import
+    ids = (tmp_path / "outputs" / "tracking" / "wandb_ids.json").read_text()
+    assert "pytest-slm/unit/run 1" in ids
+    first = tracking._run_id("unit/run 1", resume=True)
+    assert first in ids  # resume reuses the stored id
+    assert tracking._run_id("unit/run 1", resume=False) != first
+    assert list((tmp_path / "outputs" / "tracking" / "wandb").glob("offline-run-*"))
+
+
+def test_backend_is_wandb_and_reads_entity(monkeypatch):
+    monkeypatch.delenv("SLM_TRACKING_BACKEND", raising=False)
+    monkeypatch.setenv("WANDB_ENTITY", "my-team")
+    s = tracking.settings({"tracking": {"backend": "auto"}})
+    assert s["backend"] == "wandb" and s["entity"] == "my-team"

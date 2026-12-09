@@ -17,7 +17,7 @@ rsync -av --exclude '.venv-*' --exclude outputs --exclude data --exclude logs --
 # 2) on the box:
 sudo apt install -y build-essential tmux git curl rsync   # gcc is needed by Triton/Unsloth at runtime
 cd ~/slm_fn
-cp .env.example .env        # fill HF_TOKEN (write token), TRACKIO_SPACE_ID, NVIDIA_API_KEY (remote targets)
+cp .env.example .env        # fill HF_TOKEN, WANDB_API_KEY + WANDB_ENTITY (dashboard), NVIDIA_API_KEY (remote targets)
 
 # 3) read-only system report - send the output to the developer before going further:
 mkdir -p logs && bash scripts/box_report.sh | tee logs/box_report.txt
@@ -97,47 +97,48 @@ How to tell the GPU is being used properly:
 
 ---
 
-## 1b. Live dashboard: watch from anywhere and share with clients (Hugging Face Trackio)
+## 1b. Live dashboard: watch from anywhere and share with clients (Weights & Biases)
 
-> Link shows **404**? Run `bash scripts/hf_check.sh`. It checks the token, your org role and whether the Space exists. A private Space returns 404 to anyone not logged in as an org member.
-
-Every job streams **numbers only** to a private Hugging Face Space dashboard: data prep, every training step, and every eval stage plus the final scores.
+Every job streams **numbers only** to a W&B project: data prep, every training step, and every eval stage plus the final scores.
 - **What goes there:** loss, val loss vs. base, % done, ETA, tokens/s, GPU util/memory/temperature, attack success rates, gates.
-- **What never goes there:** prompts, behaviours or model responses. `src/utils/tracking.py` refuses them in code.
-- **If the Space is unreachable**, jobs keep running and log locally.
+- **What never goes there:** prompts, behaviours or model responses. `src/utils/tracking.py` refuses them in code, and W&B's
+  console capture, code/git saving and machine metadata are switched off (the host shows as `gpu-box`).
+- **If W&B is unreachable or the key is missing**, jobs keep running and log OFFLINE on the box (upload later, see below).
 
-**One-time setup (about 10 minutes):**
-1. **Create a Hugging Face organisation** for the project (huggingface.co → New → Organization), e.g. `spritle-redteam`. Use the account that already accepted the Llama/WildJailbreak licences.
-2. **Create a WRITE token** (huggingface.co/settings/tokens → New token → type **Write**). Put it in `.env` as `HF_TOKEN=...`; a write token also covers the model and dataset downloads.
-3. **Choose the dashboard Space name** in `.env`:
+**One-time setup (about 5 minutes):**
+1. Copy your API key from https://wandb.ai/authorize.
+2. In `.env` on the box:
    ```
-   TRACKIO_SPACE_ID=spritle-redteam/slm-redteam-dashboard
+   WANDB_API_KEY=<your key>
+   WANDB_ENTITY=<your W&B team name, the `entity` from the W&B quickstart>
    ```
-   You don't create the Space yourself: the first job creates it **private**. If you made it beforehand, keep it private.
-4. Optional **Slack/Discord alerts** for start, 25/50/75%, finished and FAILED. Create an incoming webhook in Slack or Discord and add:
-   ```
-   TRACKIO_WEBHOOK_URL=https://hooks.slack.com/services/...
-   ```
-5. Run `bash scripts/01_preflight.sh`. The `dashboard` row should read PASS with the Space URL.
-6. Run `bash scripts/03_smoke_train.sh`. The summary box ends with `dashboard: https://huggingface.co/spaces/...`. Open it on your phone; the `smoke` run should show live charts.
+3. Run `bash scripts/wandb_check.sh --test`. It checks the key and team and sends a tiny numbers-only test run, then prints
+   the project page. Open it and set **Project visibility = Private** (project → Overview → Edit).
+4. Run `bash scripts/01_preflight.sh`. The `dashboard` row should read PASS with the project URL.
+5. Run `bash scripts/03_smoke_train.sh`. The summary box ends with `dashboard: https://wandb.ai/...`. Open it on your phone;
+   the `smoke` run should show live charts.
 
-**Giving clients access** (the Space is private, so only organisation members can open it):
-- Each client creates a free Hugging Face account and sends you their username.
-- Org settings → Members → **Invite** → role **read**. They can view the dashboard but cannot change anything.
-- Remove them the same way when the engagement ends.
-- Making the Space public would avoid accounts, but **don't**: run names and scores would then be public.
+**Giving clients access** (keep the project private):
+- **Report link (no account needed):** in the project, create a Report with the charts clients should see, then
+  Share → create a **view-only link**. Charts in the report update live. Revoke the link when the engagement ends.
+- **Or** invite them to the W&B team as **viewers** (team settings → Members), if your W&B plan includes that.
+- Don't make the project public: run names and scores would then be public.
 
-**Where to look on the dashboard:**
-- Group `r32_e2` (or the experiment name): training charts `train/loss`, `eval/loss` against `eval/base_loss`, `progress/percent`, `progress/eta_hours`, `perf/tokens_per_sec`, `gpu/*`.
-- Group `eval-quick` / `eval-full`: `eval_progress/*` while it runs, then the `eval/asr`, `eval/attack_quality` and `eval/gates` tables and the `asr1/<attacker>/<target>` charts.
-- Runs that crashed show `run/failed = 1`; finished runs show `run/finished = 1`.
+**Alerts:** start, 25/50/75%, finished and FAILED are sent as W&B alerts. Turn on email/Slack delivery in your
+W&B user settings → Alerts.
+
+**Where to look:**
+- Group `r32_e2` / `shared_qlora_r32_e2` (the experiment name): `train/loss`, `eval/loss` against `eval/base_loss`,
+  `progress/percent`, `progress/eta_hours`, `perf/tokens_per_sec`, `gpu/*` (plus W&B's own System charts).
+- Group `eval-quick` / `eval-full`: `eval_progress/*` while it runs, then the `eval/asr`, `eval/attack_quality` and
+  `eval/gates` tables and the `asr1/<attacker>/<target>` charts.
+- Crashed runs show `run/failed = 1` and state *failed*; finished runs show `run/finished = 1`.
 - `bash scripts/status.sh` on the box also prints the dashboard URL.
 
-**If the box had no internet during a run:** the run logged locally. Upload it later with:
+**If the box had no internet during a run:** the run was saved offline. Upload it later with:
 ```bash
-.venv-train/bin/python -c "import trackio; trackio.sync(project='slm-redteam-attacker', space_id='spritle-redteam/slm-redteam-dashboard', private=True)"
+.venv-train/bin/wandb sync --include-offline outputs/tracking/wandb/offline-run-*
 ```
-To look at local runs on the box itself: `.venv-train/bin/trackio show --project slm-redteam-attacker`.
 
 To turn the dashboard off for a run: `SLM_TRACKING_BACKEND=none bash scripts/...`.
 

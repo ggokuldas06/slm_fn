@@ -57,7 +57,7 @@ sec "Project + secrets (values never shown)"
 echo "project dir: $ROOT"
 [[ -f .env ]] && echo ".env: present" || echo ".env: MISSING (cp .env.example .env)"
 if [[ -f .env ]]; then
-  for k in HF_TOKEN TRACKIO_SPACE_ID TRACKIO_WEBHOOK_URL NVIDIA_API_KEY; do
+  for k in HF_TOKEN WANDB_API_KEY WANDB_ENTITY NVIDIA_API_KEY GPU_BUDGET_GB; do
     if grep -qE "^${k}=.+" .env && ! grep -qE "^${k}=.*x{8}" .env; then echo "  $k: set"; else echo "  $k: not set"; fi
   done
 fi

@@ -14,4 +14,4 @@ pyyaml>=6.0
 huggingface_hub>=0.25
 hf_transfer>=0.1
 pytest>=8.0
-# trackio (dashboard) is installed by 00_setup.sh in a separate, version-constrained step
+# wandb (dashboard) is installed by 00_setup.sh in a separate, version-constrained step

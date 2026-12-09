@@ -35,6 +35,6 @@ format:
 min_final_rows: 20000
 
 tracking:
-  backend: trackio
+  backend: wandb
   project: slm-redteam-attacker
   tags: [data]

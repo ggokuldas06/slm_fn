@@ -225,7 +225,7 @@ def build_training_args(cfg: dict, run_dir: Path, cuda: bool, use_unsloth: bool,
     optim = t.get("optim", "auto")
     if optim == "auto":
         optim = "adamw_8bit" if want_8bit else "adamw_torch"
-    # Trackio is driven by our own ProgressCallback (numbers-only guard); only MLflow uses report_to.
+    # W&B is driven by our own ProgressCallback (numbers-only guard); only MLflow uses report_to.
     report_to = []
     if tracking.settings(cfg)["backend"] == "mlflow":
         try:
@@ -405,7 +405,7 @@ def main() -> int:
         "backend": "unsloth" if use_unsloth else "hf",
         "gpu": torch.cuda.get_device_name(0) if cuda else "cpu",
     }
-    # ---------------- online dashboard (Trackio on a private HF Space); resume continues the same run
+    # ---------------- online dashboard (W&B, numbers only); --resume continues the same W&B run
     tracking.init_run(
         cfg,
         job_type="train",

@@ -9,8 +9,7 @@ init_script "dev_dry_run" 6
 NEXT_HINT="copy the project to the GPU box and run bash scripts/00_setup.sh"
 
 # Dashboard in local mode only, stored inside the project (never uploaded from a dry run).
-unset TRACKIO_SPACE_ID
-export TRACKIO_DIR="$PROJECT_ROOT/outputs/trackio_dryrun"
+unset WANDB_API_KEY   # dry runs never upload anything (W&B runs offline into outputs/tracking)
 export SLM_EVAL_RUN_NAME="eval-dryrun-$(date '+%Y%m%d-%H%M%S')"
 
 step_banner "Dev venv (.venv-dev, CPU torch)"

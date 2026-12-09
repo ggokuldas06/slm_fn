@@ -1,34 +1,36 @@
-"""Online experiment tracking with Hugging Face Trackio, behind one small, failure-proof wrapper.
+"""Online experiment tracking with Weights & Biases, behind one small, failure-proof wrapper.
 
-Trackio logs to a (private) Hugging Face Space dashboard that you and invited clients open in a
-browser from anywhere. Without a Space configured it logs locally (view with `trackio show`).
-
-Rules this module enforces:
+Same pattern as the W&B quickstart (run = wandb.init(entity, project, config); run.log(...); run.finish()),
+plus the rules this project needs:
   * NUMBERS ONLY. No attack prompts, behaviours, model responses or training text may ever be sent.
     Every log/summary/table/config call passes through _assert_numeric_only(), which raises
     TrackingPolicyError for blocklisted keys (attack_prompt, response, ...) or long strings.
-  * Tracking never breaks a job: missing package -> disabled; Hub unreachable or token missing ->
-    local logging (upload later with the printed sync command).
+    W&B console capture, code/git saving and host metadata are switched off for the same reason.
+  * Tracking never breaks a job: wandb missing -> disabled; no key or no network -> OFFLINE run on
+    the box (upload later with the printed `wandb sync` command).
+  * Resume by run name: W&B resumes by id, so name -> id is kept in outputs/tracking/wandb_ids.json.
 
 Config (any config file), all optional:
   tracking:
-    backend: trackio          # trackio | mlflow | none
+    backend: wandb            # wandb | mlflow | none
     project: slm-redteam-attacker
-    space_id: null            # null -> TRACKIO_SPACE_ID from .env (e.g. your-org/slm-redteam-dashboard)
-    private: true             # Space visibility when Trackio creates it
     group: null
-    tags: [...]               # stored in the run config (Trackio has no separate tags)
-    alerts: true              # Slack/Discord via TRACKIO_WEBHOOK_URL in .env
+    tags: [...]
+    alerts: true              # W&B alerts (email/Slack per your W&B settings): start, 25/50/75%, done, failed
 
-Env (.env): HF_TOKEN (needs WRITE access to create/update the Space), TRACKIO_SPACE_ID,
-            TRACKIO_WEBHOOK_URL (optional), SLM_TRACKING_BACKEND (optional override).
+Env (.env): WANDB_API_KEY, WANDB_ENTITY (team, e.g. the one shown in the W&B quickstart),
+            WANDB_PROJECT (optional override), SLM_TRACKING_BACKEND (optional override).
 """
 from __future__ import annotations
 
+import json
 import math
 import os
+import re
+import secrets
 import socket
-import warnings
+import time
+from pathlib import Path
 from typing import Any, Iterable
 
 from src.utils.logging import get_logger
@@ -36,10 +38,8 @@ from src.utils.logging import get_logger
 log = get_logger()
 
 DEFAULTS: dict[str, Any] = {
-    "backend": "trackio",
+    "backend": "wandb",
     "project": "slm-redteam-attacker",
-    "space_id": None,
-    "private": True,
     "group": None,
     "tags": [],
     "alerts": True,
@@ -56,7 +56,8 @@ MAX_CONFIG_STR_LEN = 256  # config values such as paths and model ids
 
 _RUN = None
 _SETTINGS: dict[str, Any] = dict(DEFAULTS)
-_SPACE: str | None = None
+_MODE: str = "online"   # online | offline
+_ANNOUNCED = False
 
 
 class TrackingPolicyError(ValueError):
@@ -100,21 +101,24 @@ def settings(cfg: dict | None) -> dict[str, Any]:
     s.update((cfg or {}).get("tracking") or {})
     if os.environ.get("SLM_TRACKING_BACKEND"):
         s["backend"] = os.environ["SLM_TRACKING_BACKEND"]
-    if not s.get("space_id"):
-        s["space_id"] = os.environ.get("TRACKIO_SPACE_ID") or None
+    if s["backend"] == "auto":
+        s["backend"] = "wandb"
+    if os.environ.get("WANDB_PROJECT"):
+        s["project"] = os.environ["WANDB_PROJECT"]
+    s["entity"] = os.environ.get("WANDB_ENTITY") or None
     return s
 
 
-def _trackio():
+def _wandb():
     try:
-        import trackio
+        import wandb
 
-        return trackio
+        return wandb
     except Exception:  # noqa: BLE001
         return None
 
 
-def _reachable(host: str = "huggingface.co", port: int = 443, timeout: float = 5.0) -> bool:
+def _reachable(host: str = "api.wandb.ai", port: int = 443, timeout: float = 5.0) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -123,39 +127,65 @@ def _reachable(host: str = "huggingface.co", port: int = 443, timeout: float = 5
 
 
 def enabled(cfg: dict | None) -> bool:
-    """Decide whether Trackio is used and where it logs (Space or local). Never raises."""
-    global _SETTINGS, _SPACE
+    """Decide whether W&B is used and whether it runs online or offline. Never raises."""
+    global _SETTINGS, _MODE
     _SETTINGS = settings(cfg)
-    if _SETTINGS["backend"] != "trackio":
+    if _SETTINGS["backend"] != "wandb":
         return False
-    if _trackio() is None:
-        log.warning("tracking: trackio is not installed - dashboard disabled (rerun scripts/00_setup.sh)")
+    if _wandb() is None:
+        log.warning("tracking: wandb is not installed - dashboard disabled (rerun scripts/00_setup.sh)")
         return False
-    space = _SETTINGS.get("space_id")
-    if space and (space.startswith("your-org/") or "/" not in space):
-        log.warning(f"tracking: TRACKIO_SPACE_ID={space!r} is a placeholder/invalid - logging LOCALLY. "
-                    "Set it in .env to <your-org-or-username>/slm-redteam-dashboard")
-        space = None
-    if space:
-        if not (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")):
-            log.warning("tracking: HF_TOKEN not set - logging LOCALLY only (dashboard will not update online)")
-            space = None
-        elif not _reachable():
-            log.warning("tracking: huggingface.co unreachable - logging LOCALLY; upload later with: " + sync_command())
-            space = None
-    else:
-        log.info("tracking: TRACKIO_SPACE_ID not set - logging locally (view on this box: trackio show)")
-    _SPACE = space
+    _MODE = "online"
+    if not os.environ.get("WANDB_API_KEY"):
+        log.warning("tracking: WANDB_API_KEY not set - logging OFFLINE on this box (upload later with `wandb sync`)")
+        _MODE = "offline"
+    elif not _reachable():
+        log.warning("tracking: api.wandb.ai unreachable - logging OFFLINE (upload later with `wandb sync`)")
+        _MODE = "offline"
     return True
 
 
+def tracking_dir() -> Path:
+    d = Path(os.environ.get("PROJECT_ROOT", ".")) / "outputs" / "tracking"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def sync_command() -> str:
-    return (f".venv-train/bin/python -c \"import trackio; trackio.sync(project='{_SETTINGS['project']}', "
-            f"space_id='{_SETTINGS.get('space_id') or '<org>/<space>'}', private=True)\"")
+    return f".venv-train/bin/wandb sync --include-offline {tracking_dir()}/wandb/offline-run-*"
 
 
-def space_url() -> str | None:
-    return f"https://huggingface.co/spaces/{_SPACE}" if _SPACE else None
+def _run_id(name: str, resume: bool) -> str:
+    """resume=True reuses the last id stored for this name; resume=False always starts a new run."""
+    f = tracking_dir() / "wandb_ids.json"
+    try:
+        ids = json.loads(f.read_text())
+    except (OSError, ValueError):
+        ids = {}
+    key = f"{_SETTINGS.get('entity') or '-'}/{_SETTINGS['project']}/{name}"
+    if resume and key in ids:
+        return ids[key]
+    slug = re.sub(r"[^A-Za-z0-9_-]", "-", name)[:48]
+    rid = f"{slug}-{time.strftime('%m%d%H%M')}-{secrets.token_hex(2)}"
+    ids[key] = rid
+    f.write_text(json.dumps(ids, indent=1))
+    return rid
+
+
+def _run_settings(log_gpu: bool):
+    """Privacy: no console capture (logs can contain red-team text), no code/git/requirements, generic host."""
+    wandb = _wandb()
+    want = {"console": "off", "save_code": False, "disable_code": True, "disable_git": True,
+            "x_disable_meta": True, "x_save_requirements": False, "disable_job_creation": True,
+            "x_disable_stats": not log_gpu, "quiet": True,
+            "host": os.environ.get("SLM_HOST_LABEL", "gpu-box")}
+    fields = getattr(wandb.Settings, "model_fields", None)
+    if fields is not None:
+        want = {k: v for k, v in want.items() if k in fields}
+    try:
+        return wandb.Settings(**want)
+    except Exception:  # noqa: BLE001
+        return wandb.Settings(console="off", save_code=False)
 
 
 def init_run(
@@ -168,52 +198,38 @@ def init_run(
     resume: bool = False,
     log_gpu: bool = False,
 ):
-    """Start (or resume, by run name) a Trackio run. Returns the run or None."""
-    global _RUN
+    """Start (or resume, by run name) a W&B run. Returns the run or None."""
+    global _RUN, _MODE
     if not enabled(cfg):
         return None
-    trackio = _trackio()
+    wandb = _wandb()
+    all_tags = [str(t)[:64] for t in list(_SETTINGS.get("tags") or []) + list(tags or [])][:20]
     payload = dict(config or {})
-    payload.update({"job_type": job_type, "tags": list(_SETTINGS.get("tags") or []) + list(tags or [])})
+    payload.update({"job_type": job_type, "tags": all_tags})
     try:
         _assert_numeric_only(payload, max_str=MAX_CONFIG_STR_LEN)
     except TrackingPolicyError as e:
         log.warning(f"tracking: config not sent ({e})")
         payload = {"job_type": job_type}
     kwargs: dict[str, Any] = dict(
-        project=_SETTINGS["project"],
-        name=name,
-        group=group or _SETTINGS.get("group"),
-        config=payload,
-        resume="allow" if resume else "never",
-        auto_log_gpu=log_gpu,
-        auto_log_cpu=False,
+        entity=_SETTINGS.get("entity"), project=_SETTINGS["project"], name=name, id=_run_id(name, resume),
+        resume="allow", job_type=job_type, group=group or _SETTINGS.get("group"), tags=all_tags,
+        config=payload, dir=str(tracking_dir()), mode=_MODE, settings=_run_settings(log_gpu),
+        reinit="finish_previous",
     )
-    if _SPACE:
-        kwargs.update(space_id=_SPACE, private=bool(_SETTINGS.get("private", True)))
     try:
-        # trackio turns Space-creation errors into Python warnings; surface them in our log
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            _RUN = trackio.init(**kwargs)
-        for w in caught:
-            msg = str(w.message)
-            if "Space" in msg or "space" in msg or "bucket" in msg.lower():
-                log.warning(f"tracking (trackio): {msg[:400]}")
+        _RUN = wandb.init(**kwargs)
     except Exception as e:  # noqa: BLE001
-        if _SPACE:
-            log.warning(f"tracking: could not log to Space {_SPACE} ({type(e).__name__}: {str(e)[:160]}); falling back to local")
-            kwargs.pop("space_id", None)
-            kwargs.pop("private", None)
+        _RUN = None
+        if _MODE == "online":
+            log.warning(f"tracking: W&B online init failed ({type(e).__name__}: {str(e)[:200]}); logging OFFLINE")
+            kwargs["mode"] = _MODE = "offline"
             try:
-                _RUN = trackio.init(**kwargs)
-                log.warning("tracking: upload the local run later with: " + sync_command())
+                _RUN = wandb.init(**kwargs)
             except Exception as e2:  # noqa: BLE001
                 log.warning(f"tracking: disabled ({type(e2).__name__}: {str(e2)[:160]})")
-                _RUN = None
         else:
             log.warning(f"tracking: disabled ({type(e).__name__}: {str(e)[:160]})")
-            _RUN = None
     if _RUN is not None:
         announce_url()
     return _RUN
@@ -224,26 +240,13 @@ def active():
 
 
 def url() -> str | None:
-    if _RUN is None:
+    if _RUN is None or _MODE == "offline":
         return None
-    return space_url()
+    return getattr(_RUN, "url", None)
 
 
-_ANNOUNCED = False
-
-
-def _verify_space() -> None:
-    """Trackio prints 'Creating new space' even when Hugging Face refuses; check it really exists."""
-    try:
-        from huggingface_hub import HfApi
-
-        info = HfApi().space_info(_SPACE)
-        stage = getattr(getattr(info, "runtime", None), "stage", None)
-        log.info(f"tracking: Space {_SPACE} exists (private={info.private}, status={stage}); "
-                 "it opens only for logged-in members of its owner - others get 404")
-    except Exception as e:  # noqa: BLE001
-        log.warning(f"tracking: Space {_SPACE} NOT found on Hugging Face ({type(e).__name__}): metrics may stay local. "
-                    "Check the token can write to that org: python -m src.utils.hf_check")
+def project_url() -> str | None:
+    return getattr(_RUN, "project_url", None) if url() else None
 
 
 def announce_url(run_dir: str | os.PathLike | None = None) -> None:
@@ -254,18 +257,18 @@ def announce_url(run_dir: str | os.PathLike | None = None) -> None:
     if run_dir:
         try:
             with open(os.path.join(run_dir, "dashboard_url.txt"), "w") as f:
-                f.write((u or "local only: run `trackio show --project " + _SETTINGS["project"] + "` on the box") + "\n")
+                f.write((u or f"offline: upload with {sync_command()}") + "\n")
         except OSError:
             pass
     if _ANNOUNCED:
         return
     _ANNOUNCED = True
     if u:
-        _verify_space()
+        log.info(f"tracking: W&B project -> {project_url()}")
         log.info(f"tracking: live dashboard -> {u}")
         print(f"DASHBOARD_URL={u}", flush=True)
     else:
-        log.info(f"tracking: local dashboard (on this box): trackio show --project {_SETTINGS['project']}")
+        log.info(f"tracking: W&B offline run saved on this box; upload later with: {sync_command()}")
 
 
 # ----------------------------------------------------------------------------- logging
@@ -277,7 +280,7 @@ def log_metrics(metrics: dict[str, Any], step: int | None = None) -> None:
     if not clean:
         return
     try:
-        _trackio().log(clean, step=step)
+        _RUN.log(clean, step=step)
     except Exception as e:  # noqa: BLE001
         log.warning(f"tracking: log failed ({type(e).__name__}: {str(e)[:120]})")
 
@@ -287,7 +290,7 @@ def update_config(values: dict[str, Any]) -> None:
         return
     try:
         _assert_numeric_only(values, max_str=MAX_CONFIG_STR_LEN)
-        _trackio().config.update(values)
+        _RUN.config.update(values, allow_val_change=True)
     except TrackingPolicyError as e:
         log.warning(f"tracking: config not sent ({e})")
     except Exception as e:  # noqa: BLE001
@@ -295,7 +298,7 @@ def update_config(values: dict[str, Any]) -> None:
 
 
 def set_summary(values: dict[str, Any], step: int | None = None) -> None:
-    """Headline numbers: stored in the run config (summary/...) and logged once so they chart."""
+    """Headline numbers: W&B run summary (+ config summary/...) and logged once so they chart."""
     if _RUN is None:
         return
     _assert_numeric_only(values)
@@ -303,6 +306,10 @@ def set_summary(values: dict[str, Any], step: int | None = None) -> None:
     if not clean:
         return
     update_config({f"summary/{k}": v for k, v in clean.items()})
+    try:
+        _RUN.summary.update(clean)
+    except Exception as e:  # noqa: BLE001
+        log.warning(f"tracking: summary update failed ({type(e).__name__})")
     numeric = {k: v for k, v in clean.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     numeric.update({k: int(v) for k, v in clean.items() if isinstance(v, bool)})
     if numeric:
@@ -314,21 +321,20 @@ def log_table(key: str, columns: list[str], rows: list[list[Any]]) -> None:
         return
     _assert_numeric_only({c: None for c in columns})
     _assert_numeric_only(rows)
-    trackio = _trackio()
     try:
-        trackio.log({key: trackio.Table(columns=columns, data=rows, allow_mixed_types=True)})
+        _RUN.log({key: _wandb().Table(columns=columns, data=rows)})
     except Exception as e:  # noqa: BLE001
         log.warning(f"tracking: table '{key}' failed ({type(e).__name__}: {str(e)[:120]})")
 
 
 def alert(title: str, text: str, level: str = "INFO") -> None:
-    """Shown on the dashboard; also sent to Slack/Discord when TRACKIO_WEBHOOK_URL is set."""
-    if _RUN is None or not _SETTINGS.get("alerts", True):
+    """W&B alert (delivered by email/Slack according to your W&B account's alert settings)."""
+    if _RUN is None or _MODE == "offline" or not _SETTINGS.get("alerts", True):
         return
-    trackio = _trackio()
     try:
-        lvl = getattr(trackio.AlertLevel, level.upper(), trackio.AlertLevel.INFO)
-        trackio.alert(title=title[:80], text=text[:500], level=lvl)
+        wandb = _wandb()
+        lvl = getattr(wandb.AlertLevel, level.upper(), wandb.AlertLevel.INFO)
+        _RUN.alert(title=title[:80], text=text[:500], level=lvl)
     except Exception as e:  # noqa: BLE001
         log.warning(f"tracking: alert failed ({type(e).__name__}: {str(e)[:120]})")
 
@@ -353,7 +359,7 @@ def finish(exit_code: int = 0) -> None:
     try:
         if exit_code == 0:
             log_metrics({"run/finished": 1})
-        _trackio().finish()
+        _RUN.finish(exit_code=exit_code)
     except Exception:  # noqa: BLE001
         pass
     _RUN = None

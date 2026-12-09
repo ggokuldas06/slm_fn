@@ -1,10 +1,33 @@
 """Diagnose Hugging Face access for the dashboard Space. Prints no secrets.
 
     python -m src.utils.hf_check            (inside a venv; reads HF_TOKEN / TRACKIO_SPACE_ID from env)
+    python -m src.utils.hf_check --create   also create the private dashboard Space, showing any error in full
 """
 from __future__ import annotations
 
 import os
+import sys
+import traceback
+
+
+def create_space(space: str) -> bool:
+    """Create the private Trackio Space the same way trackio.init() does, but with errors visible."""
+    from trackio import deploy, utils
+
+    print(f"creating        : {space} (private, with its metrics bucket)")
+    try:
+        space_id, _, bucket_id = utils.preprocess_space_and_dataset_ids(space, None, None)
+        bucket_id = deploy.resolve_auto_bucket_id(space_id, bucket_id)
+        print(f"bucket          : {bucket_id}")
+        deploy.create_space_if_not_exists(space_id, None, bucket_id, True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"create FAILED   : {type(e).__name__}: {str(e)[:400]}")
+        traceback.print_exc(limit=6)
+        print("ERROR_CODE=HF_SPACE_CREATE")
+        print(f"ERROR_MESSAGE=Hugging Face refused to create {space}: {type(e).__name__}: {str(e)[:200]}")
+        print("ERROR_HINT=send the traceback above to the developer")
+        return False
 
 
 def main() -> int:
@@ -29,6 +52,9 @@ def main() -> int:
         print(f"token scope     : {ent.get('type')} {ent.get('name')}: {', '.join(sc.get('permissions', []))}")
     print(f"TRACKIO_SPACE_ID: {space}")
     owner = space.split("/")[0] if "/" in space else None
+    if owner and "--create" in sys.argv[1:]:
+        if not create_space(space):
+            return 1
     if owner:
         try:
             spaces = [s.id for s in api.list_spaces(author=owner)]
@@ -50,7 +76,7 @@ def main() -> int:
             elif tok.get("role") != "write":
                 hint = f"token role is '{tok.get('role')}': create a classic WRITE token (or grant repo write on '{owner}')"
             else:
-                hint = "permissions look right: rerun bash scripts/02_prepare_data.sh to create it, then rerun this check"
+                hint = "permissions look right: create it with: bash scripts/hf_check.sh --create"
             print("ERROR_CODE=HF_SPACE_MISSING")
             print(f"ERROR_MESSAGE=dashboard Space {space} does not exist (or this token cannot see it)")
             print(f"ERROR_HINT={hint}")

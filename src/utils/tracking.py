@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 import os
 import socket
+import warnings
 from typing import Any, Iterable
 
 from src.utils.logging import get_logger
@@ -191,7 +192,14 @@ def init_run(
     if _SPACE:
         kwargs.update(space_id=_SPACE, private=bool(_SETTINGS.get("private", True)))
     try:
-        _RUN = trackio.init(**kwargs)
+        # trackio turns Space-creation errors into Python warnings; surface them in our log
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _RUN = trackio.init(**kwargs)
+        for w in caught:
+            msg = str(w.message)
+            if "Space" in msg or "space" in msg or "bucket" in msg.lower():
+                log.warning(f"tracking (trackio): {msg[:400]}")
     except Exception as e:  # noqa: BLE001
         if _SPACE:
             log.warning(f"tracking: could not log to Space {_SPACE} ({type(e).__name__}: {str(e)[:160]}); falling back to local")

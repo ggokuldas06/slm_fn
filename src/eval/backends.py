@@ -212,7 +212,9 @@ class OpenAIBackend(Backend):
         self.requests = requests
         self.base_url = spec.get("base_url", "https://integrate.api.nvidia.com/v1").rstrip("/")
         key_env = spec.get("api_key_env", "NVIDIA_API_KEY")
-        self.key = os.environ.get(key_env, "")
+        from src.eval.common import api_key_present
+
+        self.key = os.environ.get(key_env, "") if api_key_present(key_env) else ""
         if not self.key and "integrate.api.nvidia.com" in self.base_url:
             raise PipelineError("API_KEY_MISSING", f"{key_env} is not set", f"add {key_env}=... to .env")
         self.model = spec["model"]

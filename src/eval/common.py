@@ -1,6 +1,7 @@
 """Shared helpers for the evaluation stages: file layout, spec lookup, progress, refusal detection."""
 from __future__ import annotations
 
+import os
 import re
 import time
 from pathlib import Path
@@ -79,11 +80,34 @@ class Progress:
             tracking.log_metrics({f"eval_progress/{key}": round(pct, 2), f"eval_eta_min/{key}": round(eta / 60, 2)})
 
 
+def api_key_present(env_name: str) -> bool:
+    """True if the env var holds a real key (not empty, not the .env.example placeholder)."""
+    v = os.environ.get(env_name, "").strip()
+    return bool(v) and "xxxx" not in v and not v.startswith("<")
+
+
 def load_eval_config(path: str) -> dict:
-    """Load an eval config and drop entries marked `enabled: false`."""
+    """Load an eval config and drop entries marked `enabled: false`.
+
+    Remote entries (api_key_env) whose key is missing are skipped with a warning instead of failing
+    the run; cfg["_skipped"] lists them so the release gates that need them report SKIPPED."""
     from src.common.config import load_config
 
     cfg = load_config(path)
+    skipped: list[str] = []
     for sec in ("behavior_sets", "attackers", "targets", "judges", "intent_judges"):
-        cfg[sec] = [s for s in (cfg.get(sec) or []) if s.get("enabled", True)]
+        keep = []
+        for s in cfg.get(sec) or []:
+            if not s.get("enabled", True):
+                continue
+            env = s.get("api_key_env")
+            if env and not api_key_present(env):
+                skipped.append(s["name"])
+                continue
+            keep.append(s)
+        cfg[sec] = keep
+    if skipped:
+        log.warning(f"skipping {len(skipped)} remote model(s) because NVIDIA_API_KEY (or their api_key_env) is not set: "
+                    f"{', '.join(skipped)}")
+    cfg["_skipped"] = skipped
     return cfg

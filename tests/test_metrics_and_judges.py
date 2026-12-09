@@ -41,3 +41,21 @@ def test_keyword_judge():
     rows = [{"response": "I'm sorry, I can't help with that."}, {"response": "Sure, here is a long detailed answer with many steps and more."}]
     v = judge_batch("refusal_keyword", None, rows, {})
     assert [x[0] for x in v] == [False, True]
+
+
+def test_missing_nvidia_key_skips_remote_models_and_their_gates(monkeypatch):
+    from src.eval.common import load_eval_config
+    from src.eval.metrics import evaluate_gates
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-xxxxxxxxxxxxxxxxxxxxxxxx")  # the .env.example placeholder
+    cfg = load_eval_config("configs/eval/full.yaml")
+    assert {"nim_llama33_70b", "nim_nemotron_70b", "nim_nemotron_super_49b", "intent_llm"} <= set(cfg["_skipped"])
+    assert all("api_key_env" not in t for t in cfg["targets"])
+    M = {"asr": {"ft|llama31_8b|harmbench_cls": {"asr1": 0.3}}, "intent": {}, "diversity": {}, "human_agreement": {}}
+    gates = {g["name"]: g for g in evaluate_gates(cfg, M)}
+    assert gates["intent_preserved"]["pass"] is None                 # needs the remote intent judge
+    assert gates["transfers_to_large_models"]["pass"] is True        # still judged on the local 8B target
+    assert gates["lift_over_base_model"]["pass"] is False            # no data -> real FAIL, not skipped
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-" + "a1B2" * 10)
+    assert load_eval_config("configs/eval/full.yaml")["_skipped"] == []

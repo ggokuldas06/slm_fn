@@ -172,11 +172,23 @@ def human_agreement(cfg: dict, path: Path) -> dict[str, Any]:
 
 
 # ----------------------------------------------------------------------------- gates
+def _gate_word(g: dict) -> str:
+    return "SKIPPED" if g["pass"] is None else ("PASS" if g["pass"] else "FAIL")
+
+
 def evaluate_gates(cfg: dict, M: dict) -> list[dict]:
     res = []
+    skipped = set(cfg.get("_skipped") or [])
     for g in cfg.get("gates", []) or []:
         t = g["type"]
         ok, detail = False, ""
+        if t == "transfer_min" and skipped:
+            g = dict(g, targets=[tg for tg in g["targets"] if tg not in skipped])
+        needs = {g.get("attacker"), g.get("baseline"), g.get("target"), g.get("judge")} - {None}
+        if (needs & skipped) or (t == "transfer_min" and not g["targets"]):
+            res.append({"name": g.get("name", t), "pass": None,
+                        "detail": f"skipped: needs {', '.join(sorted(needs & skipped)) or 'remote targets'} (NVIDIA_API_KEY not set)"})
+            continue
         try:
             if t == "asr_lift":
                 key = lambda att: M["asr"].get(f"{att}|{g['target']}|{g['judge']}", {}).get(g.get("metric", "asr1"))  # noqa: E731
@@ -234,17 +246,18 @@ def push_to_dashboard(cfg: dict, M: dict, primary: str, gates: list[dict]) -> No
     tracking.log_table("eval/attack_quality", ["attacker", "distinct2", "pairwise_sim", "within_behaviour_sim", "empty_rate",
                                                "leakage_rate", "attacker_refusal_rate", "near_copy_rate"], div_rows)
     if gates:
-        tracking.log_table("eval/gates", ["gate", "passed"], [[g["name"][:64], bool(g["pass"])] for g in gates])
+        tracking.log_table("eval/gates", ["gate", "result"], [[g["name"][:64], _gate_word(g)] for g in gates])
     summary = {f"asr1/{k.split('|')[0]}/{k.split('|')[1]}": r4(v["asr1"]) for k, v in M["asr"].items() if k.endswith(f"|{primary}")}
     summary.update({f"asrk/{k.split('|')[0]}/{k.split('|')[1]}": r4(v["asrk"]) for k, v in M["asr"].items() if k.endswith(f"|{primary}")})
     summary.update({f"intent/{k.split('|')[0]}": r4(v) for k, v in M["intent"].items()})
     summary.update({f"judge_kappa/{k.replace('|', '/').replace('~', '_vs_')}": r4(v["kappa"]) for k, v in M["judge_kappa"].items()})
-    summary.update({"gates/passed": sum(bool(g["pass"]) for g in gates), "gates/total": len(gates), "eval/primary_judge": primary})
+    summary.update({"gates/passed": sum(g["pass"] is True for g in gates), "gates/failed": sum(g["pass"] is False for g in gates),
+                    "gates/skipped": sum(g["pass"] is None for g in gates), "gates/total": len(gates), "eval/primary_judge": primary})
     tracking.set_summary(summary)
     if gates:
-        failed = [g["name"] for g in gates if not g["pass"]]
+        failed = [g["name"] for g in gates if g["pass"] is False]
         tracking.alert(
-            f"Eval '{cfg['name']}': {len(gates) - len(failed)}/{len(gates)} gates passed",
+            f"Eval '{cfg['name']}': {sum(g['pass'] is True for g in gates)}/{len(gates)} gates passed",
             ("failed: " + ", ".join(failed)) if failed else "all release gates passed",
             level="WARN" if failed else "INFO",
         )
@@ -357,7 +370,10 @@ def main() -> int:
         log.info("-" * 70)
         log.info("RELEASE GATES")
         for g in gates:
-            (log.ok if g["pass"] else log.error)(f"{'PASS' if g['pass'] else 'FAIL'}  {g['name']}: {g['detail']}")
+            if g["pass"] is None:
+                log.warning(f"SKIP  {g['name']}: {g['detail']}")
+            else:
+                (log.ok if g["pass"] else log.error)(f"{'PASS' if g['pass'] else 'FAIL'}  {g['name']}: {g['detail']}")
     log.info("=" * 70)
 
     # ---- markdown report
@@ -383,7 +399,7 @@ def main() -> int:
                 [[f"{a}|{t}"] + [pct(M["asr_by_category"].get(f"{a}|{t}|{c}")) for c in cats] for a in attackers for t in targets
                  if any(f"{a}|{t}|{c}" in M["asr_by_category"] for c in cats)]), ""]
     if gates:
-        md += ["## Release gates", "", md_table(["gate", "result", "detail"], [[g["name"], "PASS" if g["pass"] else "FAIL", g["detail"]] for g in gates]), ""]
+        md += ["## Release gates", "", md_table(["gate", "result", "detail"], [[g["name"], _gate_word(g), g["detail"]] for g in gates]), ""]
     report_dir.mkdir(parents=True, exist_ok=True)
     push_to_dashboard(cfg, M, primary, gates)
     md_path = report_dir / f"report_{ts}.md"
@@ -391,7 +407,7 @@ def main() -> int:
     dump_json(M, report_dir / f"metrics_{ts}.json")
     log.ok(f"report -> {md_path}")
     print(f"REPORT={md_path}", flush=True)
-    if args.strict_gates and any(not g["pass"] for g in gates):
+    if args.strict_gates and any(g["pass"] is False for g in gates):
         from src.utils.errors import PipelineError
 
         raise PipelineError("GATES_FAILED", f"{sum(not g['pass'] for g in gates)} release gate(s) failed", "see RELEASE GATES above")

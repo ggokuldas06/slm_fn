@@ -261,9 +261,11 @@ def main() -> int:
         check_hf(repos)
         check_dashboard()
     if args.venv == "eval":
-        add("NVIDIA_API_KEY", PASS if os.environ.get("NVIDIA_API_KEY") else WARN,
-            "set" if os.environ.get("NVIDIA_API_KEY") else "not set (only needed for remote NIM targets/judges)",
-            "" if os.environ.get("NVIDIA_API_KEY") else "add NVIDIA_API_KEY=nvapi-... to .env")
+        v = os.environ.get("NVIDIA_API_KEY", "").strip()
+        has = bool(v) and "xxxx" not in v and not v.startswith("<")
+        add("NVIDIA_API_KEY", PASS if has else WARN,
+            "set" if has else "not set (placeholder/empty): the remote NVIDIA models are skipped in the full eval",
+            "" if has else "optional: add NVIDIA_API_KEY=nvapi-... from build.nvidia.com to .env")
 
     print()
     w = max(len(r.name) for r in results) + 2

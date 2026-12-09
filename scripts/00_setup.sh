@@ -21,7 +21,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 init_script "00_setup" 5
-NEXT_HINT="cp .env.example .env (fill HF_TOKEN), then: bash scripts/01_preflight.sh"
+if [[ -f "$PROJECT_ROOT/.env" ]]; then
+  NEXT_HINT="bash scripts/02_prepare_data.sh   (CPU only), then: bash scripts/01_preflight.sh"
+else
+  NEXT_HINT="cp .env.example .env (fill HF_TOKEN), then: bash scripts/01_preflight.sh"
+fi
 
 step_banner "System checks"
 log_info "OS: $(uname -sr)"

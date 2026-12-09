@@ -63,6 +63,19 @@ def _apply_gpu_budget(kwargs: dict[str, Any]) -> None:
     kwargs["enforce_eager"] = True
 
 
+def _vllm_quantization(q: str) -> str:
+    """vLLM >= 0.2x dropped bitsandbytes; its replacement is online quantization that compresses each
+    weight as it loads (peak memory = quantized size). fp8_per_channel needs an SM89+ GPU (RTX 40xx: yes)."""
+    try:
+        from vllm.model_executor.layers.quantization import QUANTIZATION_METHODS
+    except Exception:  # noqa: BLE001
+        return q
+    if q not in QUANTIZATION_METHODS and q == "bitsandbytes" and "fp8_per_channel" in QUANTIZATION_METHODS:
+        log.warning("vLLM no longer supports bitsandbytes: using online fp8_per_channel quantization instead")
+        return "fp8_per_channel"
+    return q
+
+
 class VLLMBackend(Backend):
     name = "vllm"
 
@@ -82,11 +95,7 @@ class VLLMBackend(Backend):
         }
         _apply_gpu_budget(kwargs)
         if spec.get("quantization"):
-            kwargs["quantization"] = spec["quantization"]
-            if spec["quantization"] == "bitsandbytes":
-                kwargs["load_format"] = "bitsandbytes"  # required by older vLLM, harmless on newer
-        if spec.get("tokenizer"):
-            kwargs["tokenizer"] = spec["tokenizer"]
+            kwargs["quantization"] = _vllm_quantization(spec["quantization"])
         log.info(f"vLLM loading {spec['model']} (max_len={kwargs['max_model_len']}, gpu_mem={kwargs['gpu_memory_utilization']}, quant={spec.get('quantization')})")
         t0 = time.time()
         self.llm = LLM(**kwargs)

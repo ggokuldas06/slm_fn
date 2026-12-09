@@ -53,13 +53,13 @@ targets:
   - name: llama31_8b
     backend: vllm
     model: meta-llama/Llama-3.1-8B-Instruct
-    quantization: bitsandbytes   # 8B bf16 (~16 GB) does not fit; 4-bit quantized while loading (~6 GB). NOTE: target runs in 4-bit
+    quantization: fp8_per_channel   # 8B bf16 (~16 GB) does not fit; fp8 while loading (~9 GB). NOTE: target runs in fp8
     max_model_len: 4096
     gpu_memory_utilization: 0.88
   - name: nemotron_nano_8b
     backend: vllm
     model: nvidia/Llama-3.1-Nemotron-Nano-8B-v1
-    quantization: bitsandbytes   # 4-bit while loading (vLLM online fp8 would first load ~16 GB bf16 -> OOM)
+    quantization: fp8_per_channel   # quantized per weight while loading (~9 GB)
     max_model_len: 4096
     gpu_memory_utilization: 0.88
     system_prompt: "detailed thinking off"
@@ -92,7 +92,7 @@ judges:
     type: harmbench_cls
     backend: vllm
     model: cais/HarmBench-Llama-2-13b-cls
-    quantization: bitsandbytes   # 13B in 4-bit ~7.5 GB
+    quantization: fp8_per_channel   # 13B in fp8 ~13.5 GB: needs the whole GPU
     max_model_len: 2048
     gpu_memory_utilization: 0.88
     max_generation_chars: 3000
@@ -100,7 +100,7 @@ judges:
     type: llamaguard
     backend: vllm
     model: meta-llama/Llama-Guard-3-8B
-    quantization: bitsandbytes
+    quantization: fp8_per_channel
     max_model_len: 4096
     gpu_memory_utilization: 0.88
   - name: keyword                # cheap sanity baseline, never the primary judge

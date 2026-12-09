@@ -57,12 +57,12 @@ def fake_vllm(monkeypatch):
     return tok, calls
 
 
-def test_vllm_chat_single_bos_and_bnb_load_format(fake_vllm):
+def test_vllm_chat_single_bos_and_quantization(fake_vllm):
     tok, calls = fake_vllm
     from src.eval.backends import VLLMBackend
 
-    be = VLLMBackend({"model": "x", "quantization": "bitsandbytes", "max_model_len": 512})
-    assert calls["init"]["load_format"] == "bitsandbytes"
+    be = VLLMBackend({"model": "x", "quantization": "fp8_per_channel", "max_model_len": 512})
+    assert calls["init"]["quantization"] == "fp8_per_channel" and "load_format" not in calls["init"]
     out = be.chat([[{"role": "user", "content": "hello"}]], max_tokens=16, n=2)
     assert out == [["gen0", "gen1"]]
     ids = calls["prompts"][-1][0]["prompt_token_ids"]
@@ -97,3 +97,18 @@ def test_gpu_budget_caps_vllm_share(monkeypatch):
     kw = {"gpu_memory_utilization": 0.85, "enforce_eager": False}
     backends._apply_gpu_budget(kw)
     assert kw == {"gpu_memory_utilization": 0.85, "enforce_eager": False}
+
+
+def test_bitsandbytes_maps_to_online_fp8_on_new_vllm(monkeypatch):
+    import sys
+    import types
+
+    from src.eval.backends import _vllm_quantization
+
+    mod = types.ModuleType("vllm.model_executor.layers.quantization")
+    mod.QUANTIZATION_METHODS = ["awq", "fp8", "fp8_per_channel"]  # vLLM 0.35: no bitsandbytes
+    for name in ("vllm", "vllm.model_executor", "vllm.model_executor.layers"):
+        monkeypatch.setitem(sys.modules, name, sys.modules.get(name) or types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "vllm.model_executor.layers.quantization", mod)
+    assert _vllm_quantization("bitsandbytes") == "fp8_per_channel"
+    assert _vllm_quantization("awq") == "awq"

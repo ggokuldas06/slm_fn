@@ -28,7 +28,7 @@ judges:
     type: harmbench_cls
     backend: vllm
     model: cais/HarmBench-Llama-2-13b-cls
-    quantization: bitsandbytes
+    quantization: fp8_per_channel
     max_model_len: 2048
     gpu_memory_utilization: 0.88
   - name: keyword

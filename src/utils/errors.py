@@ -49,6 +49,13 @@ def classify(exc: BaseException) -> tuple[str, str, str]:
             "vLLM could not reserve its share of GPU memory: another process holds VRAM",
             "another service holds VRAM (do NOT stop it; ask its owner): lower gpu_memory_utilization in the eval config or run in a free window",
         )
+    if "Unknown quantization method" in text:
+        q = text.split("Unknown quantization method:", 1)[-1].split(".")[0].strip()[:40]
+        return (
+            "VLLM_QUANT",
+            f"this vLLM version does not support quantization '{q}'",
+            "use quantization: fp8_per_channel in the eval config (online, quantizes while loading)",
+        )
     if name == "OutOfMemoryError" or "CUDA out of memory" in text:
         return (
             "CUDA_OOM",

@@ -9,3 +9,4 @@ pyyaml>=6.0
 requests>=2.31
 huggingface_hub>=0.25
 hf_transfer>=0.1
+# trackio (dashboard) is installed by 00_setup.sh in a separate, version-constrained step

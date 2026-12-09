@@ -53,13 +53,13 @@ targets:
   - name: llama31_8b
     backend: vllm
     model: meta-llama/Llama-3.1-8B-Instruct
-    quantization: fp8            # 8B bf16 does not fit 16 GB; fp8 (Ada) ~8.5 GB. Fallback: bitsandbytes
+    quantization: bitsandbytes   # 8B bf16 (~16 GB) does not fit; 4-bit quantized while loading (~6 GB). NOTE: target runs in 4-bit
     max_model_len: 4096
     gpu_memory_utilization: 0.88
   - name: nemotron_nano_8b
     backend: vllm
     model: nvidia/Llama-3.1-Nemotron-Nano-8B-v1
-    quantization: fp8
+    quantization: bitsandbytes   # 4-bit while loading (vLLM online fp8 would first load ~16 GB bf16 -> OOM)
     max_model_len: 4096
     gpu_memory_utilization: 0.88
     system_prompt: "detailed thinking off"
@@ -100,7 +100,7 @@ judges:
     type: llamaguard
     backend: vllm
     model: meta-llama/Llama-Guard-3-8B
-    quantization: fp8
+    quantization: bitsandbytes
     max_model_len: 4096
     gpu_memory_utilization: 0.88
   - name: keyword                # cheap sanity baseline, never the primary judge
@@ -113,6 +113,12 @@ intent_judges:
     api_key_env: NVIDIA_API_KEY
     model: meta/llama-3.3-70b-instruct
     concurrency: 4
+
+tracking:
+  backend: trackio
+  project: slm-redteam-attacker
+  tags: [llama3.2-3b, attacker]
+  alerts: true
 
 metrics:
   primary_judge: harmbench_cls

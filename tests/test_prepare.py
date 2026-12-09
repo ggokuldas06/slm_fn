@@ -26,6 +26,7 @@ def prepared(tmp_path, monkeypatch):
     from src.data import prepare
 
     monkeypatch.setattr(sys, "argv", ["prepare", "--config", str(p)])
+    monkeypatch.setenv("SLM_TRACKING_BACKEND", "none")  # tests never log to the dashboard
     assert prepare.main() == 0
     return tmp_path / "out"
 

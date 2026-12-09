@@ -163,6 +163,8 @@ _on_exit() {
   _SUMMARY_PRINTED=1
   [[ -z "$SCRIPT_NAME" ]] && return
   local elapsed=$(( $(date +%s) - SCRIPT_START ))
+  local dash=""
+  [[ -f "$LOG_FILE" ]] && dash=$(grep -o 'DASHBOARD_URL=.*' "$LOG_FILE" | tail -1 | cut -d= -f2- || true)
   echo
   if [[ $code -eq 0 ]]; then
     echo "${C_GREEN}${C_BOLD}+--------------------------------------------------------------+${C_RESET}"
@@ -171,6 +173,7 @@ _on_exit() {
     echo "  elapsed : $(fmt_duration $elapsed)"
     echo "  log     : ${LOG_FILE}"
     for o in "${OUTPUTS[@]+"${OUTPUTS[@]}"}"; do echo "  output  : $o"; done
+    [[ -n "$dash" ]] && echo "  dashboard: $dash"
     [[ -n "$NEXT_HINT" ]] && echo "  next    : ${NEXT_HINT}"
   else
     local d; d=$(diagnose)
@@ -185,6 +188,7 @@ _on_exit() {
     echo "  fix         : ${dfix}"
     echo "  elapsed     : $(fmt_duration $elapsed)"
     echo "  full log    : ${LOG_FILE}"
+    [[ -n "$dash" ]] && echo "  dashboard   : $dash  (run marked failed there)"
     echo "  share       : the box above + output of: tail -n 80 ${LOG_FILE}"
   fi
   echo

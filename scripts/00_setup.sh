@@ -33,7 +33,8 @@ if command -v nvidia-smi >/dev/null 2>&1; then
 else
   log_warn "nvidia-smi not found: the GPU driver is missing (training will not work)"
 fi
-for c in git curl; do command -v "$c" >/dev/null || log_warn "$c not installed"; done
+for c in git curl; do command -v "$c" >/dev/null || log_warn "$c not installed: sudo apt install -y $c"; done
+command -v gcc >/dev/null || log_warn "gcc not installed: sudo apt install -y build-essential  (Triton/Unsloth compile GPU kernels at runtime and need it)"
 command -v tmux >/dev/null || log_warn "tmux not installed: sudo apt install tmux  (recommended: long jobs survive SSH disconnects)"
 df -h "$PROJECT_ROOT" | tail -1 | awk '{print "disk free on project volume: "$4}' | while read -r l; do log_info "$l"; done
 
@@ -71,6 +72,16 @@ make_venv() {
     uv pip freeze > "$lock"
     log_ok "froze exact versions -> $lock (commit this file)"
   fi
+  # Dashboard client (Trackio): installed separately and constrained to the versions already
+  # installed, so it can never up/downgrade vLLM's or Unsloth's pinned packages.
+  local cons; cons=$(mktemp)
+  uv pip freeze > "$cons"
+  if uv pip install -q "trackio>=0.40" --constraint "$cons"; then
+    log_ok "trackio (dashboard) installed in .venv-${name}"
+  else
+    log_warn "trackio could not be installed without changing pinned packages in .venv-${name}: dashboard disabled there (everything else works)"
+  fi
+  rm -f "$cons"
   deactivate
 }
 
@@ -89,10 +100,28 @@ for m in mods:
     except Exception as e:
         bad.append(m)
         print(f"    {m:<14} FAILED: {type(e).__name__}: {str(e)[:160]}")
-import torch
+try:
+    import trackio
+    print(f"    {'trackio':<14} {trackio.__version__}")
+except Exception as e:
+    print(f"    {'trackio':<14} not available ({type(e).__name__}) - dashboard disabled, training unaffected")
+import shutil, subprocess, torch
 print(f"    torch CUDA build {torch.version.cuda}; cuda available = {torch.cuda.is_available()}")
 if torch.cuda.is_available():
     print(f"    GPU 0 = {torch.cuda.get_device_name(0)}")
+elif shutil.which("nvidia-smi"):
+    try:
+        smi = subprocess.check_output(["nvidia-smi"], timeout=20).decode()
+        import re
+        drv = re.search(r"Driver Version: ([0-9.]+)", smi)
+        cu = re.search(r"CUDA Version: ([0-9.]+)", smi)
+        drv, cu = (drv.group(1) if drv else "?"), (cu.group(1) if cu else "?")
+    except Exception:
+        drv = cu = "?"
+    print("ERROR_CODE=TORCH_CUDA_MISMATCH")
+    print(f"ERROR_MESSAGE=nvidia-smi works (driver {drv}, supports CUDA up to {cu}) but torch (built for CUDA {torch.version.cuda}) cannot use the GPU")
+    print("ERROR_HINT=the torch wheel needs a newer driver than installed: send this box to the developer (they will pin a matching CUDA wheel), or upgrade the NVIDIA driver")
+    sys.exit(1)
 if bad:
     print(f"ERROR_CODE=IMPORT_ERROR\nERROR_MESSAGE=failed imports: {bad}\nERROR_HINT=rerun with --force; if it persists send the log")
     sys.exit(1)
@@ -104,7 +133,7 @@ if [[ -z "$ONLY" || "$ONLY" == "train" ]]; then
   step_banner "Training venv (.venv-train)"
   make_venv train requirements/train.txt requirements/train.lock
   log_info "verifying imports in .venv-train"
-  verify_venv train torch transformers peft accelerate datasets bitsandbytes unsloth mlflow pynvml datasketch yaml
+  verify_venv train torch transformers peft accelerate datasets bitsandbytes unsloth pynvml datasketch yaml
   log_ok ".venv-train ready"
 else
   step_banner "Training venv (skipped)"

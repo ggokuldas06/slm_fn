@@ -42,6 +42,9 @@ intent_judges:
   - name: mock_intent
     backend: mock
     role: judge
+tracking:
+  alerts: false
+  tags: [dryrun]
 metrics:
   primary_judge: mock_cls
   novelty: true

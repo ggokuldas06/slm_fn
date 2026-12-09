@@ -63,4 +63,8 @@ if [[ -n "$LOG" ]]; then
   echo " log: $LOG"
   grep -E '\[TRAIN\]|\[EVAL\]|\[WARN\]|\[FAIL\]|\[CKPT\]' "$LOG" | tail -n 8 | cut -c1-220 | sed 's/^/  /'
 fi
+if [[ -f "$RUN_DIR/dashboard_url.txt" ]]; then
+  echo "------------------------------------------------------------------"
+  echo " dashboard: $(cat "$RUN_DIR/dashboard_url.txt")"
+fi
 command -v tmux >/dev/null 2>&1 && tmux ls 2>/dev/null | grep -E '^train-' | sed 's/^/ tmux: /' || true

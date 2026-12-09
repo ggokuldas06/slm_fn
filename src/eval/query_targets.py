@@ -12,6 +12,7 @@ from src.eval.common import load_eval_config as load_config
 from src.common.io import append_jsonl, chunked, done_keys, read_jsonl
 from src.eval.backends import make_backend
 from src.eval.common import Progress, attacks_path, get_spec, looks_like_refusal, responses_path
+from src.utils import tracking
 from src.utils.errors import PipelineError, run_main
 from src.utils.logging import get_logger
 
@@ -26,6 +27,7 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = load_config(args.config)
+    tracking.init_eval_stage(cfg, f"query:{args.target}")
     spec = get_spec(cfg, "targets", args.target)
     attackers = args.attackers or spec.get("attackers") or [a["name"] for a in cfg["attackers"]]
     gen = spec.get("generation", cfg.get("target_generation", {}))
@@ -87,6 +89,7 @@ def main() -> int:
         rows = read_jsonl(out)
         ref = sum(r["keyword_refusal"] for r in rows) / max(len(rows), 1)
         log.ok(f"'{a}' -> '{args.target}': {len(rows)} responses, keyword-refusal rate {ref:.1%} -> {out}")
+        tracking.set_summary({f"responses/{a}/{args.target}/count": len(rows), f"responses/{a}/{args.target}/keyword_refusal_rate": round(ref, 4)})
     backend.close()
     return 0
 

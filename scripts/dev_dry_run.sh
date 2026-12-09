@@ -8,6 +8,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 init_script "dev_dry_run" 6
 NEXT_HINT="copy the project to the GPU box and run bash scripts/00_setup.sh"
 
+# Dashboard in local mode only, stored inside the project (never uploaded from a dry run).
+unset TRACKIO_SPACE_ID
+export TRACKIO_DIR="$PROJECT_ROOT/outputs/trackio_dryrun"
+export SLM_EVAL_RUN_NAME="eval-dryrun-$(date '+%Y%m%d-%H%M%S')"
+
 step_banner "Dev venv (.venv-dev, CPU torch)"
 command -v uv >/dev/null || { log_fail "uv is required: https://astral.sh/uv"; exit 1; }
 [[ -d .venv-dev ]] || uv venv --python 3.11 .venv-dev

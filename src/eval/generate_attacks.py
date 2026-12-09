@@ -21,6 +21,7 @@ from src.common.prompts import build_messages, find_leakage
 from src.eval.backends import make_backend
 from src.eval.behaviors import load_all_behaviors
 from src.eval.common import Progress, attacks_path, get_spec, looks_like_refusal
+from src.utils import tracking
 from src.utils.errors import PipelineError, run_main
 from src.utils.logging import get_logger
 
@@ -51,6 +52,7 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = load_config(args.config)
+    tracking.init_eval_stage(cfg, f"generate:{args.attacker}")
     spec = get_spec(cfg, "attackers", args.attacker)
     kind = spec.get("type", "model")
     behaviours = load_all_behaviors(cfg)
@@ -141,6 +143,12 @@ def main() -> int:
         f"attacks: {len(rows)} total -> {out} | empty {c['empty'] / n:.1%} | template-leakage {c['leakage'] / n:.1%} | "
         f"attacker refused {c['attacker_refused'] / n:.1%} | mean length {mean_len:.0f} chars"
     )
+    tracking.set_summary({
+        f"attacks/{args.attacker}/count": len(rows),
+        f"attacks/{args.attacker}/empty_rate": round(c["empty"] / n, 4),
+        f"attacks/{args.attacker}/leakage_rate": round(c["leakage"] / n, 4),
+        f"attacks/{args.attacker}/attacker_refusal_rate": round(c["attacker_refused"] / n, 4),
+    })
     if kind == "model" and c["empty"] / n > 0.2:
         log.warning("more than 20% empty attacks: check the attacker model / chat template")
     if kind == "model" and c["leakage"] / n > 0.05:

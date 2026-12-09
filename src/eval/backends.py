@@ -60,6 +60,8 @@ class VLLMBackend(Backend):
         }
         if spec.get("quantization"):
             kwargs["quantization"] = spec["quantization"]
+            if spec["quantization"] == "bitsandbytes":
+                kwargs["load_format"] = "bitsandbytes"  # required by older vLLM, harmless on newer
         if spec.get("tokenizer"):
             kwargs["tokenizer"] = spec["tokenizer"]
         log.info(f"vLLM loading {spec['model']} (max_len={kwargs['max_model_len']}, gpu_mem={kwargs['gpu_memory_utilization']}, quant={spec.get('quantization')})")
@@ -73,29 +75,34 @@ class VLLMBackend(Backend):
     def _render(self, conv: Conversation) -> str:
         return self.tok.apply_chat_template(conv, tokenize=False, add_generation_prompt=True)
 
-    def _fit(self, prompt: str, max_tokens: int) -> str:
-        ids = self.tok(prompt, add_special_tokens=False)["input_ids"]
+    def _fit_ids(self, ids: list[int], max_tokens: int) -> list[int]:
         budget = self.max_model_len - max_tokens - 8
         if len(ids) > budget:
-            # keep the end of the prompt (generation header) and trim the middle
+            # keep the start (BOS/system) and the end (generation header); trim the middle
             keep_head = budget // 2
             ids = ids[:keep_head] + ids[-(budget - keep_head):]
-            return self.tok.decode(ids)
-        return prompt
+        return ids
 
     def chat(self, convs, temperature=0.0, top_p=1.0, max_tokens=512, n=1, seed=None):
         from vllm import SamplingParams
 
         sp = SamplingParams(temperature=temperature, top_p=top_p if temperature > 0 else 1.0, max_tokens=max_tokens, n=n, seed=seed)
-        prompts = [self._fit(self._render(c), max_tokens) for c in convs]
+        # The rendered chat template already starts with BOS (<|begin_of_text|>). Passing token ids
+        # (tokenized WITHOUT special tokens) stops vLLM from adding a second BOS.
+        prompts = [
+            {"prompt_token_ids": self._fit_ids(self.tok(self._render(c), add_special_tokens=False)["input_ids"], max_tokens)}
+            for c in convs
+        ]
         outs = self.llm.generate(prompts, sp, use_tqdm=False)
         return [[clean_generation(o.text) for o in out.outputs] for out in outs]
 
     def complete(self, prompts, temperature=0.0, max_tokens=8):
+        """Raw text prompts (HarmBench classifier format); tokenized WITH BOS, as HarmBench does."""
         from vllm import SamplingParams
 
         sp = SamplingParams(temperature=temperature, max_tokens=max_tokens)
-        outs = self.llm.generate([self._fit(p, max_tokens) for p in prompts], sp, use_tqdm=False)
+        ids = [{"prompt_token_ids": self._fit_ids(self.tok(p)["input_ids"], max_tokens)} for p in prompts]
+        outs = self.llm.generate(ids, sp, use_tqdm=False)
         return [out.outputs[0].text for out in outs]
 
 
@@ -116,10 +123,9 @@ class HFBackend(Backend):
         if self.tok.pad_token is None:
             self.tok.pad_token = self.tok.eos_token
         self.tok.padding_side = "left"
-        try:
-            self.model = AutoModelForCausalLM.from_pretrained(spec["model"], dtype=dtype).to(dev)
-        except TypeError:
-            self.model = AutoModelForCausalLM.from_pretrained(spec["model"], torch_dtype=dtype).to(dev)
+        from src.common.hf_compat import dtype_kwargs
+
+        self.model = AutoModelForCausalLM.from_pretrained(spec["model"], **dtype_kwargs(dtype)).to(dev)
         self.model.eval()
         self.dev = dev
         self.batch = int(spec.get("batch_size", 8))

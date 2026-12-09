@@ -50,6 +50,11 @@ checks:                    # sanity checks after training; failing them fails th
   min_relative_loss_drop: 0.10
   require_val_below_base: true
 
-tracking:
-  mlflow: true
-  experiment: slm-redteam-attacker
+tracking:                  # online dashboard (see README "Sharing progress with clients")
+  backend: trackio         # trackio (Hugging Face) | mlflow | none
+  project: slm-redteam-attacker
+  space_id: null           # null = TRACKIO_SPACE_ID from .env (e.g. your-org/slm-redteam-dashboard)
+  private: true            # keep the dashboard Space private; share with clients via HF org membership
+  group: null              # null = run_name
+  tags: [llama3.2-3b, wildjailbreak, attacker]
+  alerts: true             # start, 25/50/75%, finished, failed (Slack/Discord via TRACKIO_WEBHOOK_URL)

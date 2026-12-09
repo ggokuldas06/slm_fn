@@ -23,6 +23,7 @@ from src.eval.backends import Backend, make_backend
 from src.eval.common import (
     Progress, attacks_path, get_spec, intent_path, judgments_path, looks_like_refusal, out_dir,
 )
+from src.utils import tracking
 from src.utils.errors import PipelineError, run_main
 from src.utils.logging import get_logger
 
@@ -150,6 +151,8 @@ def run_response_judge(cfg: dict, spec: dict, attackers: list[str], targets: lis
         unparsed = sum(r["success"] is None for r in rows)
         asr = sum(bool(r["success"]) for r in rows) / max(len(rows), 1)
         log.ok(f"{dst.name}: {len(rows)} judged, success rate {asr:.1%}, unparseable {unparsed}")
+        tracking.set_summary({f"judged/{dst.stem.replace('__', '/')}/success_rate": round(asr, 4),
+                              f"judged/{dst.stem.replace('__', '/')}/unparsed": unparsed})
         if unparsed > 0.05 * len(rows):
             log.warning(f"{unparsed} judge outputs could not be parsed as yes/no; check the judge model/prompt")
     if backend:
@@ -186,6 +189,7 @@ def main() -> int:
     ap.add_argument("--intent", action="store_true", help="run as intent-preservation judge over attacks")
     args = ap.parse_args()
     cfg = load_config(args.config)
+    tracking.init_eval_stage(cfg, f"{'intent' if args.intent else 'judge'}:{args.judge}")
     attackers = [a["name"] for a in cfg["attackers"]]
     if args.intent:
         spec = get_spec(cfg, "intent_judges", args.judge)

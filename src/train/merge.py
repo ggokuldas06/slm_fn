@@ -55,10 +55,9 @@ def main() -> int:
 
     t0 = time.time()
     log.info(f"loading base {base} ({dtype}) on {device}")
-    try:
-        model = AutoModelForCausalLM.from_pretrained(base, dtype=dtype)
-    except TypeError:
-        model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=dtype)
+    from src.common.hf_compat import dtype_kwargs
+
+    model = AutoModelForCausalLM.from_pretrained(base, **dtype_kwargs(dtype))
     if device == "cuda":
         model = model.to("cuda")
     log.info(f"applying adapter {adapter}")

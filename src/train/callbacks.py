@@ -20,7 +20,7 @@ from pathlib import Path
 from transformers import TrainerCallback
 
 from src.common.config import dump_json
-from src.utils import gpu
+from src.utils import gpu, tracking
 from src.utils.errors import PipelineError
 from src.utils.logging import get_logger
 
@@ -33,7 +33,11 @@ def _hms(seconds: float) -> str:
 
 
 class ProgressCallback(TrainerCallback):
-    def __init__(self, run_dir: Path, token_counter, expect_cuda: bool, loss_explode_factor: float = 4.0) -> None:
+    def __init__(self, run_dir: Path, token_counter, expect_cuda: bool, loss_explode_factor: float = 4.0,
+                 dashboard_config: dict | None = None) -> None:
+        self.dashboard_config = dashboard_config or {}
+        self._dash_ready = False
+        self._milestones_sent: set[int] = set()
         self.run_dir = Path(run_dir)
         self.token_counter = token_counter  # callable -> total tokens seen so far
         self.expect_cuda = expect_cuda
@@ -48,6 +52,14 @@ class ProgressCallback(TrainerCallback):
         self.best_eval = math.inf
         self.base_eval_loss: float | None = None
         self.gpu_index = gpu.physical_index(0)
+
+    # ------------------------------------------------------------------ dashboard
+    def _dashboard(self) -> None:
+        """One-time dashboard bookkeeping once the tracking run exists."""
+        if self._dash_ready or tracking.active() is None:
+            return
+        self._dash_ready = True
+        tracking.announce_url(self.run_dir)
 
     # ------------------------------------------------------------------ start
     def on_train_begin(self, args, state, control, model=None, **kwargs):
@@ -73,6 +85,11 @@ class ProgressCallback(TrainerCallback):
         snap = gpu.snapshot(self.gpu_index)
         if snap:
             log.info(f"GPU at start: {snap.name} | {snap.short()}")
+        self._dashboard()
+        tracking.alert(
+            f"Training started: {self.dashboard_config.get('run_name', self.run_dir.name)}",
+            f"{state.max_steps} steps planned on {self.dashboard_config.get('gpu', '?')} (starting at step {state.global_step})",
+        )
 
     # ------------------------------------------------------------------ log
     def on_log(self, args, state, control, logs=None, **kwargs):
@@ -128,6 +145,32 @@ class ProgressCallback(TrainerCallback):
         parts.append(f"ETA {_hms(eta)}")
         log.info(" | ".join(p for p in parts if p))
 
+        self._dashboard()
+        tracking.log_metrics(
+            {
+                "train/loss": loss,
+                "train/learning_rate": float(logs.get("learning_rate", 0) or 0),
+                "train/grad_norm": float(logs["grad_norm"]) if logs.get("grad_norm") is not None else None,
+                "train/epoch": float(state.epoch) if state.epoch is not None else None,
+                "progress/percent": round(pct, 2),
+                "progress/eta_hours": round(eta / 3600, 3),
+                "progress/elapsed_hours": round(elapsed / 3600, 3),
+                "perf/tokens_per_sec": round(tok_s, 1),
+                "perf/peak_vram_gb": round(peak_gb, 2) if peak_gb is not None else None,
+                "gpu/util_pct": snap.util_pct if snap else None,
+                "gpu/mem_used_gb": round(snap.mem_used_mb / 1024, 2) if snap else None,
+                "gpu/temp_c": snap.temp_c if snap else None,
+            },
+            step=step,
+        )
+        for m in (25, 50, 75):
+            if pct >= m and m not in self._milestones_sent:
+                self._milestones_sent.add(m)
+                tracking.alert(
+                    f"Training {m}%: {self.dashboard_config.get('run_name', self.run_dir.name)}",
+                    f"step {step}/{state.max_steps} | loss {loss:.4f} | best val {self.best_eval if math.isfinite(self.best_eval) else 'n/a'} | ETA {_hms(eta)}",
+                )
+
         dump_json(
             {
                 "pid": os.getpid(),
@@ -156,6 +199,9 @@ class ProgressCallback(TrainerCallback):
         if state.global_step == 0 and self.base_eval_loss is None:
             self.base_eval_loss = ev
             log.info(f"[EVAL] step 0 (before training) val_loss {ev:.4f}  <- base model reference")
+            self._dashboard()
+            tracking.log_metrics({"eval/loss": ev, "eval/base_loss": ev}, step=state.global_step)
+            tracking.update_config({"summary/base_val_loss": ev})
             return
         improved = ev < self.best_eval
         self.best_eval = min(self.best_eval, ev)
@@ -165,6 +211,12 @@ class ProgressCallback(TrainerCallback):
             f"[EVAL] step {state.global_step} val_loss {ev:.4f} | best {self.best_eval:.4f}"
             f"{' (new best)' if improved else ''}{vs_base}"
         )
+        self._dashboard()
+        metrics_out = {"eval/loss": ev, "eval/best_loss": self.best_eval}
+        if self.base_eval_loss is not None:
+            metrics_out["eval/base_loss"] = self.base_eval_loss
+        tracking.log_metrics(metrics_out, step=state.global_step)
+        tracking.update_config({"summary/best_val_loss": self.best_eval})
 
     def on_save(self, args, state, control, **kwargs):
         log.info(f"[CKPT] saved checkpoint-{state.global_step} in {args.output_dir}")

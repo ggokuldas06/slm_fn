@@ -12,6 +12,7 @@ training:
   save_steps: 30
   save_total_limit: 1
 tracking:
-  mlflow: false
+  group: smoke
+  tags: [smoke]
 checks:
   min_relative_loss_drop: 0.10

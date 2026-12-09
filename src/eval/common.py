@@ -73,6 +73,10 @@ class Progress:
             eta = (self.total - self.done) / max(rate, 1e-6)
             pct = 100 * self.done / max(self.total, 1)
             log.info(f"[{self.label}] {self.done}/{self.total} ({pct:.1f}%) | {rate:.2f}/s | elapsed {int(el)}s | ETA {int(eta)}s")
+            from src.utils import tracking
+
+            key = self.label.lower().replace(" ", "/")
+            tracking.log_metrics({f"eval_progress/{key}": round(pct, 2), f"eval_eta_min/{key}": round(eta / 60, 2)})
 
 
 def load_eval_config(path: str) -> dict:

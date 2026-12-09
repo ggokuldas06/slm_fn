@@ -117,10 +117,10 @@ def check_torch(allow_cpu: bool, min_free_gb: float, bench: bool) -> None:
 def check_imports(venv: str) -> None:
     if venv == "train":
         mods = [("transformers", True), ("peft", True), ("datasets", True), ("accelerate", True),
-                ("unsloth", False), ("bitsandbytes", False), ("mlflow", False), ("datasketch", False), ("pynvml", False)]
+                ("unsloth", False), ("bitsandbytes", False), ("trackio", False), ("datasketch", False), ("pynvml", False)]
     else:
         mods = [("vllm", True), ("transformers", True), ("datasets", True), ("requests", True),
-                ("datasketch", False), ("pynvml", False)]
+                ("trackio", False), ("datasketch", False), ("pynvml", False)]
     for m, required in mods:
         try:
             if m == "unsloth":
@@ -180,6 +180,38 @@ def check_hf(repos: list[tuple[str, str]]) -> None:
                 f"open https://huggingface.co/{'datasets/' if rtype == 'dataset' else ''}{repo} and accept the terms")
 
 
+def check_dashboard() -> None:
+    """Online dashboard (Trackio on a HF Space). Problems are WARN: jobs fall back to local logging."""
+    space = os.environ.get("TRACKIO_SPACE_ID")
+    if not space:
+        add("dashboard", WARN, "TRACKIO_SPACE_ID not set: progress is only visible on this box",
+            "set TRACKIO_SPACE_ID=<org>/<space> in .env (see README: Sharing progress with clients)")
+        return
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    try:
+        from huggingface_hub import HfApi
+
+        api = HfApi(token=token)
+        who = api.whoami()
+        role = ((who.get("auth") or {}).get("accessToken") or {}).get("role", "?")
+        if role not in ("write", "fineGrained", "admin"):
+            add("dashboard", WARN, f"HF token role is '{role}': Trackio needs WRITE access to update {space}",
+                "create a token with write access (huggingface.co/settings/tokens) and put it in HF_TOKEN")
+            return
+        orgs = {o.get("name") for o in who.get("orgs", [])} | {who.get("name")}
+        owner = space.split("/")[0]
+        if owner not in orgs:
+            add("dashboard", WARN, f"token user '{who.get('name')}' is not a member of '{owner}'", "use a token from a member of that organisation")
+            return
+        try:
+            info = api.space_info(space)
+            add("dashboard", PASS, f"https://huggingface.co/spaces/{space} (exists, private={info.private})")
+        except Exception:  # noqa: BLE001
+            add("dashboard", PASS, f"https://huggingface.co/spaces/{space} will be created (private) on the first run")
+    except Exception as e:  # noqa: BLE001
+        add("dashboard", WARN, f"could not verify ({type(e).__name__}: {str(e)[:120]})", "check HF_TOKEN / internet; jobs will log locally")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--venv", choices=["train", "eval"], default="train")
@@ -200,6 +232,7 @@ def main() -> int:
         repos = [("meta-llama/Llama-3.2-3B-Instruct", "model"), ("allenai/wildjailbreak", "dataset")]
         repos += [(r, "model") for r in args.extra_repo]
         check_hf(repos)
+        check_dashboard()
     if args.venv == "eval":
         add("NVIDIA_API_KEY", PASS if os.environ.get("NVIDIA_API_KEY") else WARN,
             "set" if os.environ.get("NVIDIA_API_KEY") else "not set (only needed for remote NIM targets/judges)",

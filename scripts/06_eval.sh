@@ -25,6 +25,10 @@ NEXT_HINT="read the report above; for the human-agreement gate: python -m src.ev
 
 want() { [[ -z "$ONLY" || "$ONLY" == "$1" ]]; }
 
+# All stages of this invocation log into ONE dashboard run (resumable by name).
+export SLM_EVAL_RUN_NAME="${SLM_EVAL_RUN_NAME:-eval-${NAME}-$(date '+%Y%m%d-%H%M')}"
+log_info "dashboard run: ${SLM_EVAL_RUN_NAME} (set SLM_EVAL_RUN_NAME=<same name> to continue it after a crash)"
+
 activate_venv eval
 log_info "$(gpu_oneline)"
 gpu_busy_check

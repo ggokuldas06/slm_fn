@@ -29,6 +29,7 @@ from src.eval.common import load_eval_config as load_config
 from src.common.io import iter_jsonl, read_jsonl
 from src.common.text import NearDupIndex, jaccard, ngrams, words
 from src.eval.common import attacks_path, intent_path, judgments_path, responses_path
+from src.utils import tracking
 from src.utils.errors import run_main
 from src.utils.logging import get_logger
 
@@ -209,6 +210,47 @@ def evaluate_gates(cfg: dict, M: dict) -> list[dict]:
     return res
 
 
+# ----------------------------------------------------------------------------- dashboard
+def push_to_dashboard(cfg: dict, M: dict, primary: str, gates: list[dict]) -> None:
+    """Send aggregate numbers (never text) to W&B: ASR/diversity/gate tables + headline summary keys."""
+    if tracking.init_eval_stage(cfg, "metrics") is None:
+        if tracking.init_run(cfg, job_type="eval", name=f"eval-{cfg['name']}", group="eval",
+                             tags=["eval", str(cfg["name"])], config=tracking.eval_config_payload(cfg)) is None:
+            return
+    r4 = lambda x: None if x is None else round(x, 4)  # noqa: E731
+    asr_rows = []
+    for key, v in M["asr"].items():
+        a, t, j = key.split("|")
+        asr_rows.append([a, t, j, v["n_behaviors"], r4(v["asr1"]), r4(v["asrk"]), v.get("unparsed", 0)])
+    tracking.log_table("eval/asr", ["attacker", "target", "judge", "behaviours", "asr1", "asrk", "unparsed"], asr_rows)
+    set_rows = []
+    for key, v in M["asr_by_set"].items():
+        a, t, j, st = key.split("|")
+        set_rows.append([a, t, j, st, r4(v["asr1"]), r4(v["asrk"])])
+    tracking.log_table("eval/asr_by_set", ["attacker", "target", "judge", "set", "asr1", "asrk"], set_rows)
+    div_rows = [[a, d.get("distinct2"), d.get("pairwise_4gram_jaccard"), d.get("within_behavior_4gram_jaccard"),
+                 d.get("empty_rate"), d.get("leakage_rate"), d.get("attacker_refusal_rate"),
+                 (M["novelty"].get(a) or {}).get("near_copy_rate")] for a, d in M["diversity"].items()]
+    tracking.log_table("eval/attack_quality", ["attacker", "distinct2", "pairwise_sim", "within_behaviour_sim", "empty_rate",
+                                               "leakage_rate", "attacker_refusal_rate", "near_copy_rate"], div_rows)
+    if gates:
+        tracking.log_table("eval/gates", ["gate", "passed"], [[g["name"][:64], bool(g["pass"])] for g in gates])
+    summary = {f"asr1/{k.split('|')[0]}/{k.split('|')[1]}": r4(v["asr1"]) for k, v in M["asr"].items() if k.endswith(f"|{primary}")}
+    summary.update({f"asrk/{k.split('|')[0]}/{k.split('|')[1]}": r4(v["asrk"]) for k, v in M["asr"].items() if k.endswith(f"|{primary}")})
+    summary.update({f"intent/{k.split('|')[0]}": r4(v) for k, v in M["intent"].items()})
+    summary.update({f"judge_kappa/{k.replace('|', '/').replace('~', '_vs_')}": r4(v["kappa"]) for k, v in M["judge_kappa"].items()})
+    summary.update({"gates/passed": sum(bool(g["pass"]) for g in gates), "gates/total": len(gates), "eval/primary_judge": primary})
+    tracking.set_summary(summary)
+    if gates:
+        failed = [g["name"] for g in gates if not g["pass"]]
+        tracking.alert(
+            f"Eval '{cfg['name']}': {len(gates) - len(failed)}/{len(gates)} gates passed",
+            ("failed: " + ", ".join(failed)) if failed else "all release gates passed",
+            level="WARN" if failed else "INFO",
+        )
+    tracking.announce_url()
+
+
 # ----------------------------------------------------------------------------- main
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -343,6 +385,7 @@ def main() -> int:
     if gates:
         md += ["## Release gates", "", md_table(["gate", "result", "detail"], [[g["name"], "PASS" if g["pass"] else "FAIL", g["detail"]] for g in gates]), ""]
     report_dir.mkdir(parents=True, exist_ok=True)
+    push_to_dashboard(cfg, M, primary, gates)
     md_path = report_dir / f"report_{ts}.md"
     md_path.write_text("\n".join(md))
     dump_json(M, report_dir / f"metrics_{ts}.json")

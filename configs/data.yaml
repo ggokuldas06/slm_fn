@@ -33,3 +33,8 @@ format:
   max_tactics: 0            # 0 = keep all tactics listed for a row
 
 min_final_rows: 20000
+
+tracking:
+  backend: trackio
+  project: slm-redteam-attacker
+  tags: [data]

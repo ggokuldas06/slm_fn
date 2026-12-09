@@ -45,7 +45,7 @@ from typing import Any
 from src.common.config import dump_json, git_sha, load_config, resolve_path
 from src.common.io import read_jsonl
 from src.common.prompts import ensure_chat_template
-from src.utils import gpu
+from src.utils import gpu, tracking
 from src.utils.errors import PipelineError, run_main
 from src.utils.logging import get_logger
 
@@ -98,11 +98,9 @@ def load_model_and_tokenizer(cfg: dict, use_unsloth: bool, cuda: bool):
     if cuda:
         kwargs["device_map"] = {"": 0}
     log.info(f"loading {m['name']} with transformers+PEFT (dtype={dtype}, 4bit={bool(kwargs.get('quantization_config'))})")
-    # `dtype` replaced `torch_dtype` in newer transformers; support both.
-    try:
-        model = AutoModelForCausalLM.from_pretrained(m["name"], dtype=dtype, attn_implementation="sdpa", **kwargs)
-    except TypeError:
-        model = AutoModelForCausalLM.from_pretrained(m["name"], torch_dtype=dtype, attn_implementation="sdpa", **kwargs)
+    from src.common.hf_compat import dtype_kwargs
+
+    model = AutoModelForCausalLM.from_pretrained(m["name"], attn_implementation="sdpa", **dtype_kwargs(dtype), **kwargs)
     if kwargs.get("quantization_config") is not None:
         model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=gc)
     elif gc:
@@ -227,13 +225,14 @@ def build_training_args(cfg: dict, run_dir: Path, cuda: bool, use_unsloth: bool,
     optim = t.get("optim", "auto")
     if optim == "auto":
         optim = "adamw_8bit" if want_8bit else "adamw_torch"
+    # Trackio is driven by our own ProgressCallback (numbers-only guard); only MLflow uses report_to.
     report_to = []
-    if cfg.get("tracking", {}).get("mlflow", True):
+    if tracking.settings(cfg)["backend"] == "mlflow":
         try:
             import mlflow  # noqa: F401
 
             report_to = ["mlflow"]
-            os.environ.setdefault("MLFLOW_EXPERIMENT_NAME", cfg.get("tracking", {}).get("experiment", "slm-redteam-attacker"))
+            os.environ.setdefault("MLFLOW_EXPERIMENT_NAME", tracking.settings(cfg)["project"])
         except ImportError:
             log.warning("mlflow not installed: metrics only in logs/progress.json")
     kwargs = dict(
@@ -389,8 +388,37 @@ def main() -> int:
                 TokenCountingTrainer.tokens_seen += int(inputs["attention_mask"].sum())
             return super().training_step(model, inputs, *a, **kw)
 
+    stats_path = resolve_path(d["train"]).parent / "stats.json"
+    data_version = json.loads(stats_path.read_text()).get("data_version") if stats_path.exists() else None
+    dash_cfg = {
+        "run_name": run_name,
+        "base_model": cfg["model"]["name"],
+        "max_seq_len": int(cfg["model"]["max_seq_len"]),
+        "load_in_4bit": bool(cfg["model"].get("load_in_4bit", False)),
+        "lora": {k: cfg["lora"].get(k) for k in ("r", "alpha", "dropout")},
+        "effective_batch": eff_bs,
+        "planned_steps": planned,
+        "train_examples": tr_stats["examples"],
+        "train_tokens": tr_stats["total_tokens"],
+        "data_version": data_version,
+        "git_sha": git_sha(),
+        "backend": "unsloth" if use_unsloth else "hf",
+        "gpu": torch.cuda.get_device_name(0) if cuda else "cpu",
+    }
+    # ---------------- online dashboard (Trackio on a private HF Space); resume continues the same run
+    tracking.init_run(
+        cfg,
+        job_type="train",
+        name=run_name,
+        config=dash_cfg,
+        group=(cfg.get("tracking") or {}).get("group") or run_name,
+        resume=bool(args.resume),
+        log_gpu=cuda,
+    )
+    tracking.announce_url(run_dir)
+
     training_args = build_training_args(cfg, run_dir, cuda, use_unsloth, has_eval=eval_ds is not None)
-    progress = ProgressCallback(run_dir, lambda: TokenCountingTrainer.tokens_seen, expect_cuda=cuda)
+    progress = ProgressCallback(run_dir, lambda: TokenCountingTrainer.tokens_seen, expect_cuda=cuda, dashboard_config=dash_cfg)
     trainer = TokenCountingTrainer(
         model=model,
         args=training_args,
@@ -416,9 +444,7 @@ def main() -> int:
         "train_stats": tr_stats,
         "started": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
-    stats_path = resolve_path(d["train"]).parent / "stats.json"
-    if stats_path.exists():
-        meta["data_version"] = json.loads(stats_path.read_text()).get("data_version")
+    meta["data_version"] = data_version
     dump_json(meta, run_dir / "run_meta.json")
     dump_json({"pid": os.getpid(), "status": "starting", "step": 0, "max_steps": planned}, run_dir / "progress.json")
 
@@ -473,6 +499,20 @@ def main() -> int:
         (log.ok if ok else log.error)(f"check: best val_loss {summary['best_eval_loss']:.4f} < base {summary['base_eval_loss']:.4f}")
         if not ok:
             failures.append("VAL_NOT_IMPROVED")
+    tracking.set_summary(
+        {
+            "checks/loss_drop": round(1 - summary["last_losses_mean"] / summary["first_losses_mean"], 4)
+            if summary["first_losses_mean"] and summary["last_losses_mean"] else None,
+            "checks/val_improved": (summary["best_eval_loss"] < summary["base_eval_loss"])
+            if summary["base_eval_loss"] and summary["best_eval_loss"] else None,
+            "checks/passed": not failures,
+            "base_val_loss": summary["base_eval_loss"],
+            "best_val_loss": summary["best_eval_loss"],
+            "tokens_seen": summary["tokens_seen"],
+            "peak_vram_gb": summary["peak_vram_gb"],
+            "train_hours": round((summary["train_seconds"] or 0) / 3600, 3),
+        }
+    )
     if failures:
         raise PipelineError(
             failures[0],
@@ -480,6 +520,13 @@ def main() -> int:
             "look at the [TRAIN]/[EVAL] lines; usually learning rate too low/high or a data problem",
         )
     (run_dir / "DONE").write_text(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+    tracking.alert(
+        f"Training finished: {run_name}",
+        f"{summary['global_step']} steps in {(summary['train_seconds'] or 0) / 3600:.2f} h | "
+        f"val loss {summary['base_eval_loss']:.4f} (base) -> {summary['best_eval_loss']:.4f} (best) | checks passed"
+        if summary["base_eval_loss"] and summary["best_eval_loss"] else f"{summary['global_step']} steps | checks passed",
+    )
+    tracking.announce_url(run_dir)
     print(f"RUN_DIR={run_dir}", flush=True)
     return 0
 

@@ -9,3 +9,4 @@ pandas>=2.0
 pyyaml>=6.0
 requests>=2.31
 pytest>=8.0
+trackio>=0.40                # online dashboard on a HF Space (numbers only; see src/utils/tracking.py)

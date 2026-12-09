@@ -87,5 +87,20 @@ def run_main(main: Callable[[], int | None]) -> None:
         if code == "UNEXPECTED" or code == "IMPORT_ERROR":
             traceback.print_exc()
         _emit(code, message, hint)
+        _tracking_close(code, message)
         sys.exit(1)
+    _tracking_close(None, "", rc or 0)
     sys.exit(rc or 0)
+
+
+def _tracking_close(code: str | None, message: str, rc: int = 1) -> None:
+    """Mark the online dashboard run as failed/finished. Never raises."""
+    try:
+        from src.utils import tracking
+
+        if code:
+            tracking.fail(code, message)
+        else:
+            tracking.finish(exit_code=rc)
+    except Exception:  # noqa: BLE001
+        pass

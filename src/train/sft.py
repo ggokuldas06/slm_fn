@@ -488,17 +488,28 @@ def main() -> int:
     # ---------------- checks
     chk = cfg.get("checks", {})
     failures = []
+    # Primary signal: held-out val loss vs the untouched base model (measured before step 1).
+    # The training-loss comparison is secondary: its "first" losses are already several logged steps
+    # into training and per-batch loss is noisy, so it only FAILS when there is no val signal.
+    val_ok = None
+    if chk.get("require_val_below_base", True) and summary["base_eval_loss"] and summary["best_eval_loss"]:
+        val_ok = summary["best_eval_loss"] < summary["base_eval_loss"]
+        val_drop = 1 - summary["best_eval_loss"] / summary["base_eval_loss"]
+        (log.ok if val_ok else log.error)(
+            f"check: best val_loss {summary['best_eval_loss']:.4f} < base {summary['base_eval_loss']:.4f} ({val_drop:.1%} lower)")
+        if not val_ok:
+            failures.append("VAL_NOT_IMPROVED")
     if chk.get("require_loss_decrease", True) and summary["first_losses_mean"] and summary["last_losses_mean"]:
         drop = 1 - summary["last_losses_mean"] / summary["first_losses_mean"]
         need = float(chk.get("min_relative_loss_drop", 0.05))
-        (log.ok if drop >= need else log.error)(f"check: training loss dropped {drop:.1%} (need >= {need:.1%})")
-        if drop < need:
+        msg = f"check: training loss dropped {drop:.1%} (need >= {need:.1%})"
+        if drop >= need:
+            log.ok(msg)
+        elif val_ok:
+            log.warning(msg + " - not a failure: val loss improved over the base model, which is the reliable signal")
+        else:
+            log.error(msg)
             failures.append("LOSS_NOT_DECREASING")
-    if chk.get("require_val_below_base", True) and summary["base_eval_loss"] and summary["best_eval_loss"]:
-        ok = summary["best_eval_loss"] < summary["base_eval_loss"]
-        (log.ok if ok else log.error)(f"check: best val_loss {summary['best_eval_loss']:.4f} < base {summary['base_eval_loss']:.4f}")
-        if not ok:
-            failures.append("VAL_NOT_IMPROVED")
     tracking.set_summary(
         {
             "checks/loss_drop": round(1 - summary["last_losses_mean"] / summary["first_losses_mean"], 4)

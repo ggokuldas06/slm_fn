@@ -131,6 +131,10 @@ def enabled(cfg: dict | None) -> bool:
         log.warning("tracking: trackio is not installed - dashboard disabled (rerun scripts/00_setup.sh)")
         return False
     space = _SETTINGS.get("space_id")
+    if space and (space.startswith("your-org/") or "/" not in space):
+        log.warning(f"tracking: TRACKIO_SPACE_ID={space!r} is a placeholder/invalid - logging LOCALLY. "
+                    "Set it in .env to <your-org-or-username>/slm-redteam-dashboard")
+        space = None
     if space:
         if not (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")):
             log.warning("tracking: HF_TOKEN not set - logging LOCALLY only (dashboard will not update online)")
@@ -220,6 +224,20 @@ def url() -> str | None:
 _ANNOUNCED = False
 
 
+def _verify_space() -> None:
+    """Trackio prints 'Creating new space' even when Hugging Face refuses; check it really exists."""
+    try:
+        from huggingface_hub import HfApi
+
+        info = HfApi().space_info(_SPACE)
+        stage = getattr(getattr(info, "runtime", None), "stage", None)
+        log.info(f"tracking: Space {_SPACE} exists (private={info.private}, status={stage}); "
+                 "it opens only for logged-in members of its owner - others get 404")
+    except Exception as e:  # noqa: BLE001
+        log.warning(f"tracking: Space {_SPACE} NOT found on Hugging Face ({type(e).__name__}): metrics may stay local. "
+                    "Check the token can write to that org: python -m src.utils.hf_check")
+
+
 def announce_url(run_dir: str | os.PathLike | None = None) -> None:
     global _ANNOUNCED
     if _RUN is None:
@@ -235,6 +253,7 @@ def announce_url(run_dir: str | os.PathLike | None = None) -> None:
         return
     _ANNOUNCED = True
     if u:
+        _verify_space()
         log.info(f"tracking: live dashboard -> {u}")
         print(f"DASHBOARD_URL={u}", flush=True)
     else:

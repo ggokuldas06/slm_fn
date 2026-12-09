@@ -7,7 +7,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 CONFIG="${1:-configs/data.yaml}"
 init_script "02_prepare_data" 2
-NEXT_HINT="bash scripts/03_smoke_train.sh"
+NEXT_HINT="bash scripts/01_preflight.sh   (then bash scripts/03_smoke_train.sh)"
 
 step_banner "Check inputs"
 [[ -f "$CONFIG" ]] || { log_fail "config not found: $CONFIG"; exit 1; }

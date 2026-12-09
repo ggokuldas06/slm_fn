@@ -78,7 +78,8 @@ def check_schema(rows: list[dict]) -> None:
             "WildJailbreak's schema may have changed; update REQUIRED_COLUMNS / field names in src/data/prepare.py",
         )
     if "tactics" not in cols:
-        log.warning("no 'tactics' column: training without tactic conditioning")
+        log.warning(f"no 'tactics' column (found {sorted(cols)}): the model learns intent -> adversarial prompt "
+                    "without a tactics line; eval generates from the intent only")
 
 
 def row_id(vanilla: str, adversarial: str) -> str:

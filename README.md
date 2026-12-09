@@ -99,6 +99,8 @@ How to tell the GPU is being used properly:
 
 ## 1b. Live dashboard: watch from anywhere and share with clients (Hugging Face Trackio)
 
+> Link shows **404**? Run `bash scripts/hf_check.sh`. It checks the token, your org role and whether the Space exists. A private Space returns 404 to anyone not logged in as an org member.
+
 Every job streams **numbers only** to a private Hugging Face Space dashboard: data prep, every training step, and every eval stage plus the final scores.
 - **What goes there:** loss, val loss vs. base, % done, ETA, tokens/s, GPU util/memory/temperature, attack success rates, gates.
 - **What never goes there:** prompts, behaviours or model responses. `src/utils/tracking.py` refuses them in code.

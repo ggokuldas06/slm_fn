@@ -99,6 +99,9 @@ def main() -> int:
         pool = weights = None
         if mode == "sample":
             pool, weights = load_tactic_pool(spec.get("tactics_file", "data/processed/tactics.json"))
+            if not pool:
+                log.warning("tactics.json is empty (dataset has no tactics column): generating from the intent only")
+                mode = "none"
         backend = make_backend(spec)
         gen = spec.get("generation", {})
         prog = Progress(f"GEN {args.attacker}", len(jobs))

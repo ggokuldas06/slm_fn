@@ -13,7 +13,7 @@ ONLY=""
 MIN_VRAM="${MIN_FREE_VRAM_GB:-${GPU_BUDGET_GB:-13}}"
 
 init_script "01_preflight" 3
-NEXT_HINT="bash scripts/02_prepare_data.sh"
+NEXT_HINT="bash scripts/03_smoke_train.sh   (needs data/processed from 02_prepare_data.sh)"
 
 step_banner "GPU snapshot"
 if command -v nvidia-smi >/dev/null 2>&1; then

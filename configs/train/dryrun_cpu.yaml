@@ -1,0 +1,31 @@
+# Dev-laptop dry run: tiny random Llama on CPU, exercises the whole training code path.
+base: base.yaml
+run_name: dryrun_cpu
+overwrite: true
+require_cuda: false
+backend: hf
+min_free_vram_gb: 0
+model:
+  name: hf-internal-testing/tiny-random-LlamaForCausalLM
+  max_seq_len: 1024
+lora:
+  r: 16
+  alpha: 32
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+data:
+  train: data/dryrun/processed/train.jsonl
+  val: data/dryrun/processed/val.jsonl
+  max_eval_samples: 20
+training:
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 1
+  max_steps: 60
+  learning_rate: 2.0e-2   # tiny random model needs a big LR to visibly learn
+  logging_steps: 5
+  eval_steps: 20
+  save_steps: 20
+  gradient_checkpointing: false
+tracking:
+  mlflow: false
+checks:
+  min_relative_loss_drop: 0.005

@@ -1,0 +1,8 @@
+# Cheaper/faster comparison: LoRA r=16, 1 epoch (~3-4 h)
+base: base.yaml
+run_name: r16_e1
+lora:
+  r: 16
+  alpha: 16
+training:
+  num_train_epochs: 1

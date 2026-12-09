@@ -1,0 +1,5 @@
+# Fallback if bf16 LoRA runs out of memory: 4-bit QLoRA
+base: base.yaml
+run_name: r32_e2_qlora
+model:
+  load_in_4bit: true

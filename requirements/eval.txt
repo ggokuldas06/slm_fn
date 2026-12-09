@@ -1,0 +1,11 @@
+# Evaluation venv (.venv-eval). vLLM pins its own torch, so it lives apart from the training venv.
+vllm>=0.6.3
+bitsandbytes>=0.45            # for 4-bit judges in vLLM (HarmBench 13B classifier)
+datasets>=3.0
+nvidia-ml-py>=12.535
+datasketch>=1.6
+pandas>=2.0
+pyyaml>=6.0
+requests>=2.31
+huggingface_hub>=0.25
+hf_transfer>=0.1

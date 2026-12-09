@@ -1,0 +1,12 @@
+# Laptop dry run on the synthetic fixture (no downloads, no gated access).
+base: data.yaml
+source:
+  local_file: tests/fixtures/wjb_fixture.tsv
+tokenizer: null
+output_dir: data/dryrun/processed
+decontamination:
+  enabled: false
+split:
+  val_frac: 0.1
+  test_frac: 0.1
+min_final_rows: 50

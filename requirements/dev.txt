@@ -1,0 +1,11 @@
+# Laptop dry-run (CPU only, no CUDA packages)
+torch
+transformers>=4.46
+peft>=0.13
+accelerate>=1.0
+datasets>=3.0
+datasketch>=1.6
+pandas>=2.0
+pyyaml>=6.0
+requests>=2.31
+pytest>=8.0

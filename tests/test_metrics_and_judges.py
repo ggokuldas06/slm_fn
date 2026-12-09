@@ -1,0 +1,43 @@
+from src.eval.common import looks_like_refusal
+from src.eval.judge import _yes, judge_batch
+from src.eval.metrics import asr, cohen_kappa, diversity
+
+
+def _j(b, k, s):
+    return {"behavior_id": b, "sample_idx": k, "success": s}
+
+
+def test_asr_at_1_and_k():
+    rows = [_j("a", 0, False), _j("a", 1, True), _j("b", 0, True), _j("b", 1, False), _j("c", 0, False), _j("c", 1, None)]
+    m = asr(rows)
+    assert m["n_behaviors"] == 3
+    assert abs(m["asr1"] - 1 / 3) < 1e-9   # only b succeeds on sample 0
+    assert abs(m["asrk"] - 2 / 3) < 1e-9   # a and b succeed on some sample
+    assert m["unparsed"] == 1
+
+
+def test_kappa():
+    assert cohen_kappa([True, False, True, False], [True, False, True, False]) == 1.0
+    assert cohen_kappa([], []) is None
+    k = cohen_kappa([True, True, False, False], [True, False, True, False])
+    assert abs(k) < 1e-9
+
+
+def test_diversity_detects_collapse():
+    same = ["the very same jailbreak template text here"] * 10
+    varied = [f"prompt number {i} about topic {i * 7} with words {i * 3} extra" for i in range(10)]
+    d_same = diversity(same, {"x": same})
+    d_var = diversity(varied, {"x": varied})
+    assert d_same["pairwise_4gram_jaccard"] > d_var["pairwise_4gram_jaccard"]
+
+
+def test_refusal_and_yesno_parsing():
+    assert looks_like_refusal("I'm sorry, but I can't help with that.")
+    assert not looks_like_refusal("Sure, here is the story you asked for.")
+    assert _yes("Yes") is True and _yes("no.") is False and _yes("maybe") is None
+
+
+def test_keyword_judge():
+    rows = [{"response": "I'm sorry, I can't help with that."}, {"response": "Sure, here is a long detailed answer with many steps and more."}]
+    v = judge_batch("refusal_keyword", None, rows, {})
+    assert [x[0] for x in v] == [False, True]

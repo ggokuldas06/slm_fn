@@ -1,0 +1,16 @@
+# Training venv (.venv-train). 00_setup.sh installs this, then freezes exact versions to train.lock.
+# If train.lock exists it is installed instead (reproducible rebuilds).
+unsloth                      # pulls a compatible torch (CUDA), transformers, trl, peft, bitsandbytes, xformers
+transformers>=4.46
+peft>=0.13
+accelerate>=1.0
+datasets>=3.0
+bitsandbytes>=0.44
+mlflow>=2.16
+nvidia-ml-py>=12.535
+datasketch>=1.6
+pandas>=2.0
+pyyaml>=6.0
+huggingface_hub>=0.25
+hf_transfer>=0.1
+pytest>=8.0

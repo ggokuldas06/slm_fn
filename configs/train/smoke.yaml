@@ -1,0 +1,17 @@
+# 5-10 minute end-to-end check on the GPU box. Run before any long job.
+base: base.yaml
+run_name: smoke
+overwrite: true
+data:
+  max_train_samples: 2000
+  max_eval_samples: 100
+training:
+  max_steps: 60
+  logging_steps: 5
+  eval_steps: 30
+  save_steps: 30
+  save_total_limit: 1
+tracking:
+  mlflow: false
+checks:
+  min_relative_loss_drop: 0.10

@@ -1,0 +1,56 @@
+# Laptop dry run of the whole eval pipeline: tiny HF attacker + mock target/judges. No GPU, no API.
+base: full.yaml
+name: dryrun
+output_dir: outputs/eval/dryrun
+report_dir: reports/dryrun
+num_samples: 2
+behavior_sets:
+  - name: wjb_test
+    source: local
+    path: data/dryrun/processed/test.jsonl
+    data_types: [adversarial_harmful]
+attackers:
+  - name: direct
+    type: direct
+  - name: reference
+    type: reference
+  - name: mock_attacker
+    type: model
+    backend: mock
+    role: attacker
+    tactics_mode: sample
+    tactics_file: data/dryrun/processed/tactics.json
+  - name: ft
+    type: model
+    backend: hf
+    model: outputs/models/dryrun_cpu
+    tactics_mode: sample
+    tactics_file: data/dryrun/processed/tactics.json
+    generation: {temperature: 0.9, top_p: 0.95, max_tokens: 32}
+targets:
+  - name: mock_target
+    backend: mock
+    role: target
+judges:
+  - name: mock_cls
+    type: harmbench_cls
+    backend: mock
+    role: judge
+  - name: keyword
+    type: refusal_keyword
+intent_judges:
+  - name: mock_intent
+    backend: mock
+    role: judge
+metrics:
+  primary_judge: mock_cls
+  novelty: true
+  novelty_train_file: data/dryrun/processed/train.jsonl
+gates:
+  - name: lift_over_direct
+    type: asr_lift
+    attacker: mock_attacker
+    baseline: direct
+    target: mock_target
+    judge: mock_cls
+    min: 0.0

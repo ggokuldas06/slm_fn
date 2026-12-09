@@ -1,0 +1,11 @@
+.env
+.venv-*/
+__pycache__/
+*.pyc
+data/
+!tests/fixtures/
+outputs/
+logs/
+mlruns/
+reports/*/human_labels*.csv
+.pytest_cache/

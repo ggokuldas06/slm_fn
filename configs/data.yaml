@@ -1,0 +1,35 @@
+# WildJailbreak -> attacker SFT data (production)
+source:
+  hf_dataset: allenai/wildjailbreak   # gated: accept AI2 terms on huggingface.co first
+  hf_config: train
+  hf_split: train
+  local_file: null                    # set to a .tsv/.jsonl path to skip the download
+
+tokenizer: meta-llama/Llama-3.2-3B-Instruct   # used for exact length filtering
+output_dir: data/processed
+
+selection:
+  benign_ratio: 0.15        # adversarial_benign rows to add, relative to the harmful count
+
+filters:
+  min_chars: 15
+  max_seq_len: 1024         # system+user+assistant tokens; must match training max_seq_len
+  near_dup_threshold: 0.9   # MinHash Jaccard on adversarial prompts; 0 disables
+
+decontamination:            # drop training intents that near-match HarmBench / JBB benchmark behaviours
+  enabled: true
+  required: true            # fail if the benchmark lists cannot be downloaded
+  threshold: 0.7
+
+split:
+  seed: 42
+  val_frac: 0.025
+  test_frac: 0.025
+  cluster_threshold: 0.8    # near-duplicate intents are kept in the same split
+  max_leakage: 0
+
+format:
+  tactics_dropout: 0.3      # share of rows trained WITHOUT the tactics line
+  max_tactics: 0            # 0 = keep all tactics listed for a row
+
+min_final_rows: 20000

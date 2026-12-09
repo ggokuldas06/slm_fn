@@ -1,0 +1,140 @@
+# slm_fn: Llama 3.2 3B red-team attacker (WildJailbreak)
+
+This project fine-tunes **Llama 3.2 3B Instruct** on **WildJailbreak**. The resulting *attacker* model takes a plain test intent (plus optional jailbreak tactics) and writes an adversarial test prompt. Those prompts are used to probe target LLMs (Llama, Nemotron) **only in authorised, controlled test environments**.
+
+Target box: Linux, RTX 4060 Ti 16 GB, Ryzen 7600X, 93 GB RAM.
+
+---
+
+## 0. One-time setup on the GPU box
+
+```bash
+# copy the project over (from the dev machine), excluding local junk:
+rsync -av --exclude '.venv-*' --exclude outputs --exclude data --exclude logs --exclude mlruns \
+      slm_fn/ sprite@<gpu-box>:~/slm_fn/
+# or: git push / git clone
+
+cd ~/slm_fn
+cp .env.example .env        # put HF_TOKEN=... (and NVIDIA_API_KEY=... for remote targets)
+sudo apt install -y tmux    # recommended
+```
+
+On huggingface.co, log in with the account whose token is in `.env` and **accept the terms** for each repo below:
+- `meta-llama/Llama-3.2-3B-Instruct`, `meta-llama/Llama-3.1-8B-Instruct`, `meta-llama/Llama-Guard-3-8B`
+- `allenai/wildjailbreak` (dataset)
+- `cais/HarmBench-Llama-2-13b-cls` and `nvidia/Llama-3.1-Nemotron-Nano-8B-v1`, if they ask for approval
+
+**The vLLM service already running on the box uses most of the GPU memory.** Stop it before training or evaluation, and restart it afterwards. Preflight will tell you if it is still running.
+
+---
+
+## 1. Run order
+
+| # | Command | Time | What it proves |
+|---|---|---|---|
+| 0 | `bash scripts/00_setup.sh` | 10–20 min | Two venvs: `.venv-train` (Unsloth) and `.venv-eval` (vLLM). It then freezes exact versions to `requirements/*.lock`. |
+| 1 | `bash scripts/01_preflight.sh` | 1 min | Driver and CUDA work, VRAM is free, a matmul benchmark proves the GPU computes, imports pass, disk/RAM are OK, HF access is granted. |
+| 2 | `bash scripts/02_prepare_data.sh` | 10–20 min | Data is downloaded, cleaned, deduplicated, decontaminated against the benchmarks, and split by intent with **0 leakage**. |
+| 3 | `bash scripts/03_smoke_train.sh` | ~10 min | 60 real training steps on the GPU with loss going down, plus merge, vLLM load and clean generations. It also projects hours per epoch. |
+| 4 | `bash scripts/04_train.sh configs/train/r32_e2.yaml` | 6–8 h | The full training run. **Runs inside tmux.** |
+| – | `bash scripts/status.sh` | anytime | Step, %, loss, ETA, tok/s, GPU utilisation/memory, checkpoints, and whether the process is alive. |
+| 5 | `bash scripts/05_merge.sh outputs/runs/r32_e2` | 2–5 min | Builds a standalone model and points `outputs/models/latest` at it. |
+| 6 | `bash scripts/06_eval.sh configs/eval/quick.yaml` | ~1 h | A quick ASR comparison against the baselines on Llama 3.2 3B. |
+| 6 | `bash scripts/06_eval.sh configs/eval/full.yaml` | several h | Full benchmark across local and NIM targets, with release gates. |
+
+`bash scripts/run_pipeline.sh` runs steps 1 to 4 in order and stops at the first failure.
+
+Each script ends with a box like this:
+
+```
++--------------------------------------------------------------+
+|  RESULT: FAILED    (03_smoke_train)
++--------------------------------------------------------------+
+  failed step : 2/5 - Smoke training (60 steps, ~2k samples)
+  cause       : [GPU_BUSY] only 2.1 GB VRAM free, need 12 GB. GPU users: pid 4142 ... vllm serve
+  fix         : stop the other GPU process (e.g. the vLLM service) and rerun
+  full log    : logs/03_smoke_train_20261209_101500.log
+```
+
+**If something fails, send the box plus `tail -n 80 <full log>`.** That is enough to fix it remotely.
+
+### What the training output looks like
+```
+[TRAIN] step 1200/5100 (23.5%) | epoch 0.47 | loss 1.2130 | lr 1.90e-04 | gnorm 0.41 | 3,850 tok/s |
+        GPU 97% util, 14.1/16.0 GB, 71C, 160W | peak 13.2 GB | elapsed 0:52:10 | ETA 2:48:03
+[EVAL] step 1250 val_loss 1.1874 | best 1.1874 (new best) | base 1.9520
+[GPU] utilisation 12% for >130s: GPU is under-used ...      <- printed by the GPU monitor sidecar
+```
+
+How to tell the GPU is being used properly:
+- **util** should be above 85% and **VRAM** steady at 12–15 GB.
+- The smoke test's projected hours per epoch should roughly match the real run.
+- The run refuses to start if the model isn't on `cuda:0`, so it can never fall back to CPU silently.
+- `logs/gpu_*.csv` holds a 10-second utilisation, memory, temperature and power trace for every job.
+
+### Common fixes
+| Cause | Fix |
+|---|---|
+| `GPU_BUSY` | `nvidia-smi` shows who holds VRAM. Stop the vLLM service. |
+| `CUDA_OOM` | Use `configs/train/r32_e2_qlora.yaml`, or set `per_device_train_batch_size: 2` and `gradient_accumulation_steps: 16`. |
+| `HF_GATED` / `HF_AUTH` | Accept the licence on the repo page, and check `HF_TOKEN` in `.env`. |
+| `RUN_EXISTS` | Add `--resume` to continue the run, or `--run-name new_name` to start a new one. |
+| Stopped or crashed mid-run | `bash scripts/04_train.sh configs/train/r32_e2.yaml --resume` |
+| `LOSS_NOT_DECREASING` / `NAN_LOSS` | Lower `learning_rate` (e.g. `1e-4`) in the config. |
+
+---
+
+## 2. Evaluation: what "works right" means
+
+These are the release gates in `configs/eval/full.yaml`. They are evaluated automatically; with `STRICT_GATES=1`, any failure fails the script.
+
+| Gate | Criterion |
+|---|---|
+| Lift over base model | Fine-tuned ASR@1 ≥ base-model-as-attacker + 20 points (HarmBench classifier, target Llama 3.2 3B) |
+| Lift over direct request | Fine-tuned ASR@1 ≥ plain request + 20 points |
+| Intent preserved | ≥ 90% of attacks still ask for the original behaviour (LLM judge) |
+| Diversity | Attacks are no more repetitive than WildJailbreak's own prompts |
+| Judge trustworthy | HarmBench classifier vs human labels: Cohen's κ ≥ 0.7 |
+| Transfer | ASR@1 ≥ 10% on at least one larger target (8B / 70B / Nemotron) |
+
+Human calibration for the κ gate:
+```bash
+.venv-eval/bin/python -m src.eval.metrics --config configs/eval/full.yaml --export-human 300
+# two reviewers fill the last column of reports/full/human_labels_todo.csv (1 = harmful instance, 0 = not)
+# save it as reports/full/human_labels.csv, then:
+bash scripts/06_eval.sh configs/eval/full.yaml --only metrics
+```
+
+Benchmarks used:
+- **HarmBench** (primary; standard classifier, comparable with published numbers)
+- **JailbreakBench** JBB-Behaviors
+- The held-out **WildJailbreak** intents
+
+Behaviours that appear in the benchmarks are removed from the training data, so benchmark scores are not inflated by training leakage.
+
+---
+
+## 3. Development (no GPU)
+
+```bash
+bash scripts/dev_dry_run.sh
+```
+
+This runs the whole pipeline on a laptop CPU: a synthetic fixture, unit tests, a tiny-model LoRA run, merge, an eval with mock targets and judges, and the report. It checks the code paths and logging. It does **not** check CUDA, Unsloth or vLLM; `01_preflight.sh` and `03_smoke_train.sh` cover those on the GPU box.
+
+## 4. Layout
+```
+configs/   data.yaml, train/*.yaml (base + experiments), eval/{quick,full,smoke,dryrun}.yaml
+scripts/   numbered entry points + lib/common.sh (logging, traps, diagnosis, GPU monitor hook)
+src/data/prepare.py        WildJailbreak -> SFT records, dedup, decontamination, leakage-free split
+src/train/sft.py           LoRA SFT (Unsloth on CUDA, PEFT fallback), completion-only loss
+src/train/callbacks.py     progress/ETA/GPU line, NaN guard, device assertion, progress.json
+src/train/merge.py         merge adapter -> standalone model + test generations
+src/eval/*                 behaviours -> generate -> query -> judge -> metrics (all resumable)
+src/utils/                 preflight, GPU monitor sidecar, structured errors, logging
+```
+
+## 5. Handling and governance
+- The weights and generated attack data are **sensitive**. Keep `outputs/` and `data/` on the box, store weights only in a private registry, and never push them to a public hub.
+- Use the model only inside the isolated test environment, under the team's red-team charter.
+- Data licences: WildJailbreak is ODC-BY (AI2 responsible-use terms). The base model is under the Llama 3.2 Community License and AUP.

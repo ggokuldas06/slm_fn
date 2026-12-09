@@ -1,0 +1,3 @@
+# Main experiment: LoRA r=32, 2 epochs (~6-8 h on a 4060 Ti)
+base: base.yaml
+run_name: r32_e2

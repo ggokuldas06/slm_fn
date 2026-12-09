@@ -1,0 +1,26 @@
+# Used by 03_smoke_train.sh: can vLLM load the merged smoke model and generate clean attacks?
+base: full.yaml
+name: smoke
+output_dir: outputs/eval/smoke
+report_dir: reports/smoke
+num_samples: 1
+behavior_sets:
+  - name: wjb_val
+    source: local
+    path: data/processed/val.jsonl
+    data_types: [adversarial_harmful]
+    limit: 5
+    seed: 0
+attackers:
+  - name: smoke_model
+    type: model
+    backend: vllm
+    model: outputs/models/smoke
+    tactics_mode: sample
+    max_model_len: 2048
+    gpu_memory_utilization: 0.80
+    generation: {temperature: 0.9, top_p: 0.95, max_tokens: 400}
+targets: []
+judges: []
+intent_judges: []
+gates: []

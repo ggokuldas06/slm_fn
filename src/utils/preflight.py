@@ -210,6 +210,33 @@ def check_wandb() -> None:
             "check WANDB_API_KEY and that https://api.wandb.ai is reachable; jobs will log offline")
 
 
+def _cuda_ok() -> bool:
+    try:
+        import torch
+
+        return torch.cuda.is_available()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def check_triton() -> None:
+    """Compile a real Triton kernel in a subprocess (catches missing Python.h / compiler problems)."""
+    try:
+        r = subprocess.run([sys.executable, "-m", "src.utils.triton_check"], capture_output=True, text=True, timeout=600)
+    except Exception as e:  # noqa: BLE001
+        add("triton_compile", FAIL, f"could not run ({type(e).__name__})", "send the log to the developer")
+        return
+    out = (r.stdout + r.stderr)
+    if r.returncode == 0 and "TRITON_OK" in out:
+        add("triton_compile", PASS, out[out.index("TRITON_OK") + 10:].splitlines()[0])
+    elif "Python.h" in out:
+        add("triton_compile", FAIL, "Python.h missing: this venv's Python has no C headers, GPU kernels cannot compile",
+            "rebuild the venvs with uv's own Python: bash scripts/00_setup.sh --force")
+    else:
+        tail = " | ".join(l.strip() for l in out.strip().splitlines()[-3:])[:220]
+        add("triton_compile", FAIL, f"Triton kernel failed: {tail}", "sudo apt install -y build-essential; then send the log")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--venv", choices=["train", "eval"], default="train")
@@ -225,6 +252,8 @@ def main() -> int:
     check_nvidia_smi(args.allow_cpu)
     check_torch(args.allow_cpu, args.min_free_vram_gb, not args.no_bench)
     check_imports(args.venv)
+    if not args.allow_cpu or _cuda_ok():
+        check_triton()
     check_host(args.min_disk_gb)
     if not args.skip_hf:
         repos = [("meta-llama/Llama-3.2-3B-Instruct", "model"), ("allenai/wildjailbreak", "dataset")]

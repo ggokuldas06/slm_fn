@@ -62,8 +62,11 @@ make_venv() {
     rm -rf "$dir"
   fi
   if [[ ! -d "$dir" ]]; then
-    log_info "creating $dir with Python 3.11"
-    uv venv --python 3.11 "$dir"
+    # Always uv's own Python build: it ships the C headers (Python.h) that Triton/Unsloth need to
+    # compile GPU kernels. A distro python3.11 without python3.11-dev breaks training at the first kernel.
+    log_info "creating $dir with uv-managed Python 3.11"
+    uv venv --python 3.11 --managed-python "$dir" 2>/dev/null \
+      || uv venv --python 3.11 --python-preference only-managed "$dir"
   fi
   # shellcheck disable=SC1091
   source "$dir/bin/activate"
@@ -108,6 +111,15 @@ try:
     print(f"    {'wandb':<14} {importlib.import_module('wandb').__version__}")
 except Exception as e:
     print(f"    {'wandb':<14} not available ({type(e).__name__}) - dashboard disabled, training unaffected")
+import os, sysconfig
+inc = sysconfig.get_paths()["include"]
+if not os.path.exists(os.path.join(inc, "Python.h")):
+    print(f"    Python.h       MISSING in {inc} (interpreter: {sys.base_prefix})")
+    print("ERROR_CODE=PYTHON_HEADERS_MISSING")
+    print(f"ERROR_MESSAGE=this venv's Python ({sys.base_prefix}) has no C headers; Triton/Unsloth cannot compile GPU kernels")
+    print("ERROR_HINT=rebuild with uv's own Python: bash scripts/00_setup.sh --force")
+    sys.exit(1)
+print(f"    {'Python.h':<14} ok ({sys.base_prefix})")
 import shutil, subprocess, torch
 print(f"    torch CUDA build {torch.version.cuda}; cuda available = {torch.cuda.is_available()}")
 if torch.cuda.is_available():

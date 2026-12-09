@@ -49,6 +49,12 @@ def classify(exc: BaseException) -> tuple[str, str, str]:
             "vLLM could not reserve its share of GPU memory: another process holds VRAM",
             "another service holds VRAM (do NOT stop it; ask its owner): lower gpu_memory_utilization in the eval config or run in a free window",
         )
+    if "Ninja build failed" in text or "nvcc fatal" in text:
+        return (
+            "JIT_BUILD",
+            "a GPU kernel failed to compile at runtime (the system CUDA compiler is too old for this library)",
+            "send the log to the developer; for vLLM sampling set VLLM_USE_FLASHINFER_SAMPLER=0 (already the default here)",
+        )
     if "Unknown quantization method" in text:
         q = text.split("Unknown quantization method:", 1)[-1].split(".")[0].strip()[:40]
         return (

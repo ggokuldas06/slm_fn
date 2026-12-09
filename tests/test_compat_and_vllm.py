@@ -92,6 +92,7 @@ def test_gpu_budget_caps_vllm_share(monkeypatch):
     kw = {"gpu_memory_utilization": 0.85, "enforce_eager": False}
     backends._apply_gpu_budget(kw)
     assert abs(kw["gpu_memory_utilization"] - 6.5 / 16) < 1e-3 and kw["enforce_eager"] is True
+    assert kw["max_num_seqs"] == 32 and kw["max_num_batched_tokens"] == 2048  # small startup memory test
 
     monkeypatch.delenv("GPU_BUDGET_GB")
     kw = {"gpu_memory_utilization": 0.85, "enforce_eager": False}

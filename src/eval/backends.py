@@ -60,6 +60,10 @@ def _apply_gpu_budget(kwargs: dict[str, Any]) -> None:
     if kwargs["gpu_memory_utilization"] > cap:
         log.info(f"GPU_BUDGET_GB={budget}: gpu_memory_utilization {kwargs['gpu_memory_utilization']} -> {cap}")
         kwargs["gpu_memory_utilization"] = cap
+    # vLLM's startup memory test simulates max_num_batched_tokens tokens and max_num_seqs requests
+    # (defaults 8192 / 256), which nearly filled the card beside the other service: test smaller.
+    kwargs.setdefault("max_num_seqs", 32)
+    kwargs.setdefault("max_num_batched_tokens", max(2048, int(kwargs.get("max_model_len", 2048))))
     kwargs["enforce_eager"] = True
 
 
@@ -80,6 +84,10 @@ class VLLMBackend(Backend):
     name = "vllm"
 
     def __init__(self, spec: dict[str, Any]) -> None:
+        # FlashInfer's sampler JIT-compiles with the system nvcc; on this box that is CUDA 12.1, too old
+        # for FlashInfer's flags (nvcc: Unknown option '--compress-mode'). PyTorch's sampler needs no
+        # compiler and is as fast for our batch sizes. Override with VLLM_USE_FLASHINFER_SAMPLER=1.
+        os.environ.setdefault("VLLM_USE_FLASHINFER_SAMPLER", "0")
         try:
             from vllm import LLM
         except ImportError as e:
@@ -93,6 +101,9 @@ class VLLMBackend(Backend):
             "trust_remote_code": bool(spec.get("trust_remote_code", False)),
             "enforce_eager": bool(spec.get("enforce_eager", False)),
         }
+        for k in ("max_num_seqs", "max_num_batched_tokens"):
+            if spec.get(k):
+                kwargs[k] = int(spec[k])
         _apply_gpu_budget(kwargs)
         if spec.get("quantization"):
             kwargs["quantization"] = _vllm_quantization(spec["quantization"])

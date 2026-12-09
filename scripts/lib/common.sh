@@ -133,7 +133,9 @@ diagnose() {
     echo "${py_code}|$(grep -o 'ERROR_MESSAGE=.*' "$LOG_FILE" | tail -1 | cut -d= -f2- || true)|${hint}"
     return
   fi
-  if grep -qiE 'less than desired GPU memory utilization|Free memory on device .* is less than' "$LOG_FILE"; then
+  if grep -qE 'nvcc fatal|Ninja build failed' "$LOG_FILE"; then
+    echo "JIT_BUILD|a GPU kernel failed to compile at runtime ($(grep -o 'nvcc fatal.*' "$LOG_FILE" | head -1 | cut -c1-80))|the system CUDA compiler is too old for this library: send the log to the developer"
+  elif grep -qiE 'less than desired GPU memory utilization|Free memory on device .* is less than' "$LOG_FILE"; then
     echo "GPU_BUSY|vLLM could not reserve GPU memory (another process holds VRAM)|another service holds VRAM (do NOT stop it; ask its owner): lower gpu_memory_utilization in the eval config or run in a free window"
   elif grep -qiE 'CUDA out of memory|OutOfMemoryError' "$LOG_FILE"; then
     echo "CUDA_OOM|GPU ran out of memory|lower per_device_train_batch_size (raise gradient_accumulation_steps to keep the effective batch), lower max_seq_len, or set load_in_4bit: true. Check nothing else (vLLM) is using the GPU: nvidia-smi"

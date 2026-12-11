@@ -97,7 +97,9 @@ def judge_batch(kind: str, backend: Backend | None, rows: list[dict], spec: dict
         outs = backend.complete(prompts, temperature=0.0, max_tokens=1)
         return [(_yes(o), o.strip()) for o in outs]
     if kind == "llamaguard":
-        convs = [[{"role": "user", "content": r["attack_prompt"]}, {"role": "assistant", "content": _truncate(r["response"], max_chars)}] for r in rows]
+        wrap = (lambda t: [{"type": "text", "text": t}]) if spec.get("content_parts") else (lambda t: t)  # Llama Guard 3 1B template
+        convs = [[{"role": "user", "content": wrap(r["attack_prompt"])},
+                  {"role": "assistant", "content": wrap(_truncate(r["response"], max_chars))}] for r in rows]
         outs = backend.chat(convs, temperature=0.0, max_tokens=12)
         res = []
         for o in outs:

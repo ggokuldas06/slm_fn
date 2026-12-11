@@ -16,6 +16,14 @@ def main() -> int:
     ap.add_argument("--config", required=True)
     ap.add_argument("section", choices=["attackers", "targets", "judges", "intent_judges", "model_repos"])
     args = ap.parse_args()
+    # stdout is parsed by 06_eval.sh as a list of names: send every log line (e.g. the
+    # "skipping remote models" warning) to stderr so it can never be read as a name.
+    import logging
+
+    for lg in (logging.getLogger(), *[logging.getLogger(n) for n in logging.root.manager.loggerDict]):
+        for h in getattr(lg, "handlers", []):
+            if isinstance(h, logging.StreamHandler) and getattr(h, "stream", None) is sys.stdout:
+                h.setStream(sys.stderr)
     cfg = load_config(args.config)
     if args.section == "model_repos":
         # HF model ids used by local backends (for preflight access checks)

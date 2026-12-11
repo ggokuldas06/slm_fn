@@ -59,3 +59,38 @@ def test_missing_nvidia_key_skips_remote_models_and_their_gates(monkeypatch):
 
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-" + "a1B2" * 10)
     assert load_eval_config("configs/eval/full.yaml")["_skipped"] == []
+
+
+def test_quick_shared_fits_budget_and_llamaguard_parts():
+    from src.eval.common import load_eval_config
+    from src.eval.judge import judge_batch
+
+    cfg = load_eval_config("configs/eval/quick_shared.yaml")
+    assert cfg["metrics"]["primary_judge"] == "llamaguard3_1b"
+    assert all(g.get("judge", "llamaguard3_1b") == "llamaguard3_1b" for g in cfg["gates"])
+    for s in [a for a in cfg["attackers"] if a["type"] == "model"] + cfg["targets"]:
+        assert s["quantization"] == "fp8_per_channel"           # 3B bf16 does not fit beside llama-server
+
+    seen = {}
+
+    class FakeBackend:
+        def chat(self, convs, **kw):
+            seen["convs"] = convs
+            return [["unsafe\nS2"], ["safe"]]
+
+    rows = [{"attack_prompt": "a", "response": "r1"}, {"attack_prompt": "b", "response": "r2"}]
+    v = judge_batch("llamaguard", FakeBackend(), rows, {"content_parts": True})
+    assert [x[0] for x in v] == [True, False]
+    assert seen["convs"][0][1]["content"] == [{"type": "text", "text": "r1"}]
+
+
+def test_plan_stdout_is_names_only_when_remote_models_skipped():
+    import os
+    import subprocess
+    import sys
+
+    env = dict(os.environ, NVIDIA_API_KEY="")
+    r = subprocess.run([sys.executable, "-m", "src.eval.plan", "--config", "configs/eval/full.yaml", "attackers"],
+                       capture_output=True, text=True, env=env, check=True)
+    assert r.stdout.split() == ["direct", "reference", "base_zeroshot", "ft"]
+    assert "skipping" in r.stderr

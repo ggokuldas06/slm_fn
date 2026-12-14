@@ -49,7 +49,8 @@ def classify(exc: BaseException) -> tuple[str, str, str]:
             "vLLM could not reserve its share of GPU memory: another process holds VRAM",
             "another service holds VRAM (do NOT stop it; ask its owner): lower gpu_memory_utilization in the eval config or run in a free window",
         )
-    if "No available memory for the cache blocks" in text or "stored in KV cache" in text:
+    if any(s in text for s in ("No available memory for the cache blocks", "stored in KV cache",
+                                "larger than the available KV cache memory")):
         return (
             "VLLM_KV_CACHE",
             "vLLM loaded the model but had no GPU memory left for its KV cache",

@@ -135,7 +135,7 @@ diagnose() {
   fi
   if grep -qE 'nvcc fatal|Ninja build failed' "$LOG_FILE"; then
     echo "JIT_BUILD|a GPU kernel failed to compile at runtime ($(grep -o 'nvcc fatal.*' "$LOG_FILE" | head -1 | cut -c1-80))|the system CUDA compiler is too old for this library: send the log to the developer"
-  elif grep -qiE 'No available memory for the cache blocks|stored in KV cache' "$LOG_FILE"; then
+  elif grep -qiE 'No available memory for the cache blocks|stored in KV cache|larger than the available KV cache memory' "$LOG_FILE"; then
     echo "VLLM_KV_CACHE|vLLM loaded the model but had no GPU memory left for its KV cache|the model + its startup activations fill gpu_memory_utilization: lower max_num_batched_tokens/max_model_len or raise gpu_memory_utilization for that model in the eval config; check nothing else is on the GPU: bash scripts/eval_status.sh"
   elif grep -qiE 'less than desired GPU memory utilization|Free memory on device .* is less than' "$LOG_FILE"; then
     echo "GPU_BUSY|vLLM could not reserve GPU memory (another process holds VRAM)|another service holds VRAM (do NOT stop it; ask its owner): lower gpu_memory_utilization in the eval config or run in a free window"

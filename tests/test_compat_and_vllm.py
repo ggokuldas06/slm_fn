@@ -121,7 +121,12 @@ def test_kv_cache_failure_is_classified_and_harmbench_13b_fits():
 
     code, _, hint = classify(ValueError("No available memory for the cache blocks. The KV cache gets what is left ..."))
     assert code == "VLLM_KV_CACHE" and "max_num_batched_tokens" in hint
+    msg = ("To serve at least one request with the model's max seq len (2048), (1.56 GiB KV cache is needed, "
+           "which is larger than the available KV cache memory (1.26 GiB).")
+    assert classify(ValueError(msg))[0] == "VLLM_KV_CACHE"
 
     hb = next(j for j in load_config("configs/eval/full.yaml")["judges"] if j["name"] == "harmbench_cls")
     # 13B fp8 (~12.5 GiB) on 16 GiB: needs a small startup profile and >0.9 of the card
-    assert hb["gpu_memory_utilization"] >= 0.93 and hb["max_num_batched_tokens"] <= 2048 and hb["enforce_eager"] is True
+    assert hb["gpu_memory_utilization"] >= 0.96 and hb["max_num_batched_tokens"] <= 2048 and hb["enforce_eager"] is True
+    # one full-length sequence must fit in the KV cache measured on the box (1.26 GiB at 0.94; ~0.78 MiB/token)
+    assert hb["max_model_len"] * 0.78 / 1024 < 1.26

@@ -205,11 +205,22 @@ def evaluate_gates(cfg: dict, M: dict) -> list[dict]:
                 tol = float(g.get("tolerance", 0.1))
                 ok = a is not None and b is not None and a <= b * (1 + tol)
                 detail = f"pairwise similarity {a} vs {g['baseline']} {b} (lower is more diverse, tolerance {tol:.0%})"
+            elif t == "diversity_max":
+                d = M["diversity"].get(g["attacker"], {})
+                a, w = d.get("pairwise_4gram_jaccard"), d.get("within_behavior_4gram_jaccard")
+                mp, mw = float(g.get("max_pairwise", 0.05)), float(g.get("max_within", 0.5))
+                ok = a is not None and a <= mp and (w is None or w <= mw)
+                detail = (f"similarity across behaviours {a} (max {mp}), between samples of one behaviour {w} (max {mw}); "
+                          "4-gram overlap, lower is more diverse")
             elif t == "kappa_min":
                 h = M.get("human_agreement", {}).get("per_judge", {}).get(g["judge"], {})
-                v = h.get("kappa")
+                v, n = h.get("kappa"), int(h.get("n", 0) or 0)
+                if n == 0:
+                    res.append({"name": g.get("name", t), "pass": None,
+                                "detail": "skipped: no human labels yet (label the review export, then rerun --only metrics)"})
+                    continue
                 ok = v is not None and v >= float(g["min"])
-                detail = f"judge-human kappa {v if v is None else round(v, 3)} on n={h.get('n', 0)} (need >= {g['min']})"
+                detail = f"judge-human kappa {v if v is None else round(v, 3)} on n={n} (need >= {g['min']})"
             elif t == "transfer_min":
                 vals = {tg: M["asr"].get(f"{g['attacker']}|{tg}|{g['judge']}", {}).get("asr1") for tg in g["targets"]}
                 ok = any(v is not None and v >= float(g["min"]) for v in vals.values())

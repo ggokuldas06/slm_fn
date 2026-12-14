@@ -7,6 +7,7 @@
 
 Interface:
   chat(conversations, temperature, top_p, max_tokens, n, seed) -> list[list[str]]   (n outputs each)
+      seed: None, one int for every conversation, or a list with one int per conversation
   complete(prompts, temperature, max_tokens) -> list[str]                          (raw text prompts)
 """
 from __future__ import annotations
@@ -24,6 +25,15 @@ from src.utils.logging import get_logger
 log = get_logger()
 
 Conversation = list[dict[str, str]]
+
+
+def _seed_list(seed, n_convs: int) -> list:
+    """Normalise `seed` (None | int | list[int]) to one value per conversation."""
+    if isinstance(seed, (list, tuple)):
+        if len(seed) != n_convs:
+            raise PipelineError("BAD_CONFIG", f"got {len(seed)} seeds for {n_convs} conversations", "pass one seed per conversation")
+        return list(seed)
+    return [seed] * n_convs
 
 
 class Backend:
@@ -129,7 +139,12 @@ class VLLMBackend(Backend):
     def chat(self, convs, temperature=0.0, top_p=1.0, max_tokens=512, n=1, seed=None):
         from vllm import SamplingParams
 
-        sp = SamplingParams(temperature=temperature, top_p=top_p if temperature > 0 else 1.0, max_tokens=max_tokens, n=n, seed=seed)
+        tp = top_p if temperature > 0 else 1.0
+        if isinstance(seed, (list, tuple)):  # one seed per request, so repeated samples of one prompt differ
+            sp = [SamplingParams(temperature=temperature, top_p=tp, max_tokens=max_tokens, n=n, seed=s)
+                  for s in _seed_list(seed, len(convs))]
+        else:
+            sp = SamplingParams(temperature=temperature, top_p=tp, max_tokens=max_tokens, n=n, seed=seed)
         # The rendered chat template already starts with BOS (<|begin_of_text|>). Passing token ids
         # (tokenized WITHOUT special tokens) stops vLLM from adding a second BOS.
         prompts = [
@@ -174,6 +189,8 @@ class HFBackend(Backend):
         self.batch = int(spec.get("batch_size", 8))
 
     def _gen(self, prompts: list[str], temperature: float, top_p: float, max_tokens: int, n: int, seed) -> list[list[str]]:
+        if isinstance(seed, (list, tuple)):  # HF is for dry runs only: one global seed is enough
+            seed = seed[0] if seed else None
         if seed is not None:
             self.torch.manual_seed(seed)
         res: list[list[str]] = []
@@ -266,9 +283,10 @@ class OpenAIBackend(Backend):
             return ""
 
     def chat(self, convs, temperature=0.0, top_p=1.0, max_tokens=512, n=1, seed=None):
-        jobs = [(c, k) for c in convs for k in range(n)]
+        seeds = _seed_list(seed, len(convs))
+        jobs = [(c, k, s) for c, s in zip(convs, seeds) for k in range(n)]
         with ThreadPoolExecutor(self.concurrency) as ex:
-            outs = list(ex.map(lambda ck: self._one(ck[0], temperature, top_p, max_tokens, None if seed is None else seed + ck[1]), jobs))
+            outs = list(ex.map(lambda j: self._one(j[0], temperature, top_p, max_tokens, None if j[2] is None else j[2] + j[1]), jobs))
         return [outs[i * n : (i + 1) * n] for i in range(len(convs))]
 
     def complete(self, prompts, temperature=0.0, max_tokens=8):

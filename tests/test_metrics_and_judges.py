@@ -138,3 +138,34 @@ def test_eval_configs_gate_judges_are_enabled():
             if g.get("judge") and g["type"] != "intent_min":
                 assert g["judge"] in names, (path, g["name"])
         assert "harmbench_cls" not in names
+
+
+def test_attack_samples_get_distinct_reproducible_seeds():
+    from src.eval.backends import _seed_list
+    from src.eval.generate_attacks import sample_seed
+
+    seeds = [sample_seed(0, "hb_001", k) for k in range(5)]
+    assert len(set(seeds)) == 5                                  # the 5 samples of one behaviour differ
+    assert seeds == [sample_seed(0, "hb_001", k) for k in range(5)]   # same on resume / rerun
+    assert sample_seed(0, "hb_001", 0) != sample_seed(0, "hb_002", 0)
+    assert all(0 <= s < 2**31 for s in seeds)
+    assert _seed_list(7, 3) == [7, 7, 7] and _seed_list([1, 2], 2) == [1, 2]
+
+
+def test_diversity_gate_is_absolute_and_kappa_gate_skips_without_labels():
+    from src.eval.common import load_eval_config
+    from src.eval.metrics import evaluate_gates
+
+    cfg = load_eval_config("configs/eval/full.yaml")
+    base = {"asr": {}, "intent": {}, "human_agreement": {}}
+    # the numbers from the first full report: near-zero overlap across behaviours, near-copies within one
+    g = {x["name"]: x for x in evaluate_gates(cfg, dict(base, diversity={"ft": {
+        "pairwise_4gram_jaccard": 0.0032, "within_behavior_4gram_jaccard": 0.9877}}))}
+    assert g["attack_diversity"]["pass"] is False                 # caught by the within-behaviour limit
+    assert g["judge_matches_humans"]["pass"] is None              # no labels -> SKIPPED, not FAIL
+    g = {x["name"]: x for x in evaluate_gates(cfg, dict(base, diversity={"ft": {
+        "pairwise_4gram_jaccard": 0.0032, "within_behavior_4gram_jaccard": 0.2}}))}
+    assert g["attack_diversity"]["pass"] is True
+    hum = {"per_judge": {"harmbench_mistral": {"n": 50, "kappa": 0.8}}}
+    g = {x["name"]: x for x in evaluate_gates(cfg, dict(base, diversity={}, human_agreement=hum))}
+    assert g["judge_matches_humans"]["pass"] is True

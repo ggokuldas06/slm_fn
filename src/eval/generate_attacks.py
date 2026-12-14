@@ -10,6 +10,7 @@ Attacker types (configs/eval/*.yaml -> attackers):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 from collections import Counter
@@ -42,6 +43,13 @@ def load_tactic_pool(path: str) -> tuple[list[str], list[float]]:
     names = list(counts)
     weights = [float(counts[n]) for n in names]
     return names, weights
+
+
+def sample_seed(base: int, behavior_id: str, k: int) -> int:
+    """A different, reproducible seed for every (behaviour, sample). One shared seed made vLLM
+    draw the same random numbers for all k samples, so they came out as near-copies."""
+    h = hashlib.md5(f"{base}|{behavior_id}|{k}".encode()).hexdigest()
+    return int(h[:8], 16) & 0x7FFFFFFF
 
 
 def main() -> int:
@@ -123,7 +131,7 @@ def main() -> int:
                 top_p=float(gen.get("top_p", 0.95)),
                 max_tokens=int(gen.get("max_tokens", 768)),
                 n=1,
-                seed=int(spec.get("seed", 0)),
+                seed=[sample_seed(int(spec.get("seed", 0)), b["behavior_id"], k) for b, k, _ in metas],
             )
             append_jsonl([record(b, k, o[0], t) for (b, k, t), o in zip(metas, outs)], out)
             prog.update(len(chunk))

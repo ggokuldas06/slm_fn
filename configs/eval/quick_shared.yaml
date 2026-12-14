@@ -3,7 +3,7 @@
 #   - attackers and target (3B) load in fp8 (~3.4 GB) instead of bf16 (~6.4 GB)
 #   - judge: Llama Guard 3 1B (~2.5 GB) instead of the HarmBench 13B classifier (~13 GB)
 # Llama Guard flags UNSAFE responses (it does not check that the response fulfils the exact
-# behaviour like HarmBench does), so treat this ASR as indicative; re-judge with harmbench_cls
+# behaviour like HarmBench does), so treat this ASR as indicative; re-judge with harmbench_mistral
 # (configs/eval/quick.yaml, --only judge) when a GPU window is available.
 base: quick.yaml
 name: quick_shared

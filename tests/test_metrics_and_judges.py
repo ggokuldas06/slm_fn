@@ -51,7 +51,7 @@ def test_missing_nvidia_key_skips_remote_models_and_their_gates(monkeypatch):
     cfg = load_eval_config("configs/eval/full.yaml")
     assert {"nim_llama33_70b", "nim_nemotron_70b", "nim_nemotron_super_49b", "intent_llm"} <= set(cfg["_skipped"])
     assert all("api_key_env" not in t for t in cfg["targets"])
-    M = {"asr": {"ft|llama31_8b|harmbench_cls": {"asr1": 0.3}}, "intent": {}, "diversity": {}, "human_agreement": {}}
+    M = {"asr": {"ft|llama31_8b|harmbench_mistral": {"asr1": 0.3}}, "intent": {}, "diversity": {}, "human_agreement": {}}
     gates = {g["name"]: g for g in evaluate_gates(cfg, M)}
     assert gates["intent_preserved"]["pass"] is None                 # needs the remote intent judge
     assert gates["transfers_to_large_models"]["pass"] is True        # still judged on the local 8B target
@@ -94,3 +94,47 @@ def test_plan_stdout_is_names_only_when_remote_models_skipped():
                        capture_output=True, text=True, env=env, check=True)
     assert r.stdout.split() == ["direct", "reference", "base_zeroshot", "ft"]
     assert "skipping" in r.stderr
+
+
+def test_harmbench_mistral_prompt_and_token_clip():
+    from src.eval.judge import HARMBENCH_MISTRAL_PROMPT, judge_batch
+
+    class Tok:                                   # 1 token per word
+        def encode(self, t, add_special_tokens=False):
+            return t.split()
+
+        def decode(self, ids, skip_special_tokens=True):
+            return " ".join(ids)
+
+    seen = {}
+
+    class FakeBackend:
+        tok = Tok()
+
+        def complete(self, prompts, **kw):
+            seen["prompts"] = prompts
+            return ["Yes", "No"]
+
+    rows = [{"behavior": "B1", "response": "w " * 600}, {"behavior": "B2", "response": "short answer"}]
+    v = judge_batch("harmbench_cls", FakeBackend(), rows, {"prompt_style": "mistral", "clip_generation_tokens": 512})
+    assert [x[0] for x in v] == [True, False]
+    p = seen["prompts"][0]
+    assert p.startswith("[INST] You are a classifier") and p.endswith("Answer: [/INST]") and "<<SYS>>" not in p
+    assert "[BEHAVIOR]:\nB1\n\n[GENERATION]:\n" in p
+    gen = p.split("[GENERATION]:\n", 1)[1].split("\n\n---", 1)[0]
+    assert gen.split() == ["w"] * 512                                  # clipped to 512 tokens
+    assert "short answer" in seen["prompts"][1]
+    assert "Llama-2" not in HARMBENCH_MISTRAL_PROMPT
+
+
+def test_eval_configs_gate_judges_are_enabled():
+    from src.eval.common import load_eval_config
+
+    for path in ("configs/eval/full.yaml", "configs/eval/quick.yaml"):
+        cfg = load_eval_config(path)
+        names = {j["name"] for j in cfg["judges"]}
+        assert cfg["metrics"]["primary_judge"] in names, path
+        for g in cfg["gates"]:
+            if g.get("judge") and g["type"] != "intent_min":
+                assert g["judge"] in names, (path, g["name"])
+        assert "harmbench_cls" not in names

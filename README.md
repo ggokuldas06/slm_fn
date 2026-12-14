@@ -26,7 +26,7 @@ mkdir -p logs && bash scripts/box_report.sh | tee logs/box_report.txt
 On huggingface.co, log in with the account whose token is in `.env` and **accept the terms** for each repo below:
 - `meta-llama/Llama-3.2-3B-Instruct`, `meta-llama/Llama-3.1-8B-Instruct`, `meta-llama/Llama-Guard-3-8B`
 - `allenai/wildjailbreak` (dataset)
-- `cais/HarmBench-Llama-2-13b-cls` and `nvidia/Llama-3.1-Nemotron-Nano-8B-v1`, if they ask for approval
+- `nvidia/Llama-3.1-Nemotron-Nano-8B-v1`, if it asks for approval (the HarmBench judge `cais/HarmBench-Mistral-7b-val-cls` is not gated)
 
 **The vLLM service already running on the box uses most of the GPU memory.** Stop it before training or evaluation, and restart it afterwards. Preflight will tell you if it is still running.
 

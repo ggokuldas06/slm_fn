@@ -125,8 +125,9 @@ def test_kv_cache_failure_is_classified_and_harmbench_13b_fits():
            "which is larger than the available KV cache memory (1.26 GiB).")
     assert classify(ValueError(msg))[0] == "VLLM_KV_CACHE"
 
-    hb = next(j for j in load_config("configs/eval/full.yaml")["judges"] if j["name"] == "harmbench_cls")
-    # 13B fp8 (~12.5 GiB) on 16 GiB: needs a small startup profile and >0.9 of the card
-    assert hb["gpu_memory_utilization"] >= 0.96 and hb["max_num_batched_tokens"] <= 2048 and hb["enforce_eager"] is True
-    # one full-length sequence must fit in the KV cache measured on the box (1.26 GiB at 0.94; ~0.78 MiB/token)
-    assert hb["max_model_len"] * 0.78 / 1024 < 1.26
+    judges = {j["name"]: j for j in load_config("configs/eval/full.yaml")["judges"]}
+    # the 13B classifier does not fit a 16 GB card (KV cache failed 3x on the box): kept, but disabled
+    assert judges["harmbench_cls"]["enabled"] is False
+    hm = judges["harmbench_mistral"]
+    assert hm["model"] == "cais/HarmBench-Mistral-7b-val-cls" and hm["prompt_style"] == "mistral"
+    assert hm["clip_generation_tokens"] == 512 and hm["max_num_batched_tokens"] <= 2048 and hm["enforce_eager"] is True

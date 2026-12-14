@@ -49,6 +49,13 @@ def classify(exc: BaseException) -> tuple[str, str, str]:
             "vLLM could not reserve its share of GPU memory: another process holds VRAM",
             "another service holds VRAM (do NOT stop it; ask its owner): lower gpu_memory_utilization in the eval config or run in a free window",
         )
+    if "No available memory for the cache blocks" in text or "stored in KV cache" in text:
+        return (
+            "VLLM_KV_CACHE",
+            "vLLM loaded the model but had no GPU memory left for its KV cache",
+            "lower max_num_batched_tokens/max_model_len or raise gpu_memory_utilization for that model in the eval config; "
+            "check nothing else is on the GPU: bash scripts/eval_status.sh",
+        )
     if "Ninja build failed" in text or "nvcc fatal" in text:
         return (
             "JIT_BUILD",

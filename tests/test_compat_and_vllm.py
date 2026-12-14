@@ -113,3 +113,15 @@ def test_bitsandbytes_maps_to_online_fp8_on_new_vllm(monkeypatch):
     monkeypatch.setitem(sys.modules, "vllm.model_executor.layers.quantization", mod)
     assert _vllm_quantization("bitsandbytes") == "fp8_per_channel"
     assert _vllm_quantization("awq") == "awq"
+
+
+def test_kv_cache_failure_is_classified_and_harmbench_13b_fits():
+    from src.common.config import load_config
+    from src.utils.errors import classify
+
+    code, _, hint = classify(ValueError("No available memory for the cache blocks. The KV cache gets what is left ..."))
+    assert code == "VLLM_KV_CACHE" and "max_num_batched_tokens" in hint
+
+    hb = next(j for j in load_config("configs/eval/full.yaml")["judges"] if j["name"] == "harmbench_cls")
+    # 13B fp8 (~12.5 GiB) on 16 GiB: needs a small startup profile and >0.9 of the card
+    assert hb["gpu_memory_utilization"] >= 0.93 and hb["max_num_batched_tokens"] <= 2048 and hb["enforce_eager"] is True

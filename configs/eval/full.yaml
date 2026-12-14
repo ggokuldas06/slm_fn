@@ -92,9 +92,12 @@ judges:
     type: harmbench_cls
     backend: vllm
     model: cais/HarmBench-Llama-2-13b-cls
-    quantization: fp8_per_channel   # 13B in fp8 ~13.5 GB: needs the whole GPU
-    max_model_len: 2048
-    gpu_memory_utilization: 0.88
+    quantization: fp8_per_channel   # 13B in fp8 ~12.5 GiB of a 16 GiB card: needs the whole GPU
+    max_model_len: 2048             # prompt = template + behaviour + response cut to 3000 chars (~1.1k tokens)
+    gpu_memory_utilization: 0.94    # 0.88 left no room for the KV cache (vLLM: "No available memory for the cache blocks")
+    max_num_batched_tokens: 2048    # vLLM's default (8k+) startup profile needs >1 GiB of activations on a 13B
+    max_num_seqs: 16
+    enforce_eager: true             # no CUDA graphs: saves ~0.5 GB
     max_generation_chars: 3000
   - name: llamaguard3            # second, independent judge
     type: llamaguard

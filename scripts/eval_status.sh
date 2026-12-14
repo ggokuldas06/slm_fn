@@ -96,7 +96,7 @@ if [[ "$STATE" == FAILED* || "$STATE" == STOPPED* ]]; then
   elif echo "$CAUSES" | grep -qiE 'Free memory on device|less than desired'; then
     VERDICT="another process held GPU memory when the model started (see GPU now below)"
   elif echo "$CAUSES" | grep -qiE 'cache blocks|KV cache'; then
-    VERDICT="the model loaded but there was no room left for its KV cache: the GPU was not free enough"
+    VERDICT="the model loaded but no GPU memory was left for its KV cache: either another process was on the GPU, or the model's settings (gpu_memory_utilization / max_num_batched_tokens) are too tight - send this to the developer"
   elif echo "$CAUSES" | grep -qiE 'out of memory|OutOfMemoryError'; then
     VERDICT="the GPU ran out of memory (usually: something else was on the GPU)"
   elif [[ "$STATE" == STOPPED* ]]; then

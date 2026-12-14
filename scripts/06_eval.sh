@@ -12,6 +12,7 @@
 #   bash scripts/06_eval.sh configs/eval/full.yaml
 #   bash scripts/06_eval.sh configs/eval/full.yaml --only metrics     # recompute report only
 #   STRICT_GATES=1 bash scripts/06_eval.sh configs/eval/full.yaml       # fail if a release gate fails
+#   bash scripts/eval_status.sh full                                    # status/cause/resume, anytime (read-only)
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 CONFIG="${1:-}"
@@ -21,6 +22,7 @@ ONLY=""
 NAME=$(basename "$CONFIG" .yaml)
 
 init_script "06_eval_${NAME}" 5
+STATUS_HINT="bash scripts/eval_status.sh ${NAME}   (stage, cause, who is on the GPU, resume command)"
 NEXT_HINT="read the report above; for the human-agreement gate: python -m src.eval.metrics --config $CONFIG --export-human 300"
 
 want() { [[ -z "$ONLY" || "$ONLY" == "$1" ]]; }

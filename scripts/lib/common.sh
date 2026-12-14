@@ -192,6 +192,7 @@ _on_exit() {
     echo "  elapsed     : $(fmt_duration $elapsed)"
     echo "  full log    : ${LOG_FILE}"
     [[ -n "$dash" ]] && echo "  dashboard   : $dash  (run marked failed there)"
+    [[ -n "${STATUS_HINT:-}" ]] && echo "  status      : ${STATUS_HINT}"
     echo "  share       : the box above + output of: tail -n 80 ${LOG_FILE}"
   fi
   echo

@@ -13,6 +13,7 @@
 #   bash scripts/06_eval.sh configs/eval/full.yaml --only metrics     # recompute report only
 #   STRICT_GATES=1 bash scripts/06_eval.sh configs/eval/full.yaml       # fail if a release gate fails
 #   bash scripts/eval_status.sh full                                    # status/cause/resume, anytime (read-only)
+#   bash scripts/06b_eval_rerun_attackers.sh                            # redo only ft + base_zeroshot, keep the rest
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 CONFIG="${1:-}"

@@ -143,10 +143,17 @@ if [[ "$STATE" != RUNNING* && "$STATE" != FINISHED ]]; then
     echo "         Do not stop it - wait for a free window or agree a time with its owner."
   fi
   echo "   cd $ROOT"
-  [[ "$SUITE" == full && "$BUDGET_ON" == 1 ]] && echo "   sed -i 's/^GPU_BUDGET_GB=/#GPU_BUDGET_GB=/' $ENV_FILE"
-  echo "   tmux new -s eval"
-  [[ -n "$RUN_NAME" ]] && echo "   export SLM_EVAL_RUN_NAME=$RUN_NAME"
-  echo "   bash scripts/06_eval.sh configs/eval/${SUITE}.yaml"
+  RERUN=$(ls "$OUT"/.rerun_* 2>/dev/null | head -1 || true)
+  if [[ -n "$RERUN" ]]; then
+    # an attacker rerun (06b) is in progress: resume it with the same script (it handles the budget + run name)
+    echo "   tmux new -s eval"
+    echo "   bash scripts/06b_eval_rerun_attackers.sh configs/eval/${SUITE}.yaml $(sed -n 's/^attackers=//p' "$RERUN")"
+  else
+    [[ "$SUITE" == full && "$BUDGET_ON" == 1 ]] && echo "   sed -i 's/^GPU_BUDGET_GB=/#GPU_BUDGET_GB=/' $ENV_FILE"
+    echo "   tmux new -s eval"
+    [[ -n "$RUN_NAME" ]] && echo "   export SLM_EVAL_RUN_NAME=$RUN_NAME"
+    echo "   bash scripts/06_eval.sh configs/eval/${SUITE}.yaml"
+  fi
 elif [[ "$STATE" == FINISHED ]]; then
   line
   REPORT=$(ls -t "reports/${SUITE}"/report_*.md 2>/dev/null | head -1 || true)

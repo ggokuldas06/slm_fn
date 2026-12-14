@@ -55,6 +55,7 @@ Training also shares GPU compute, so the other service answers more slowly while
 | 6 | `bash scripts/06_eval.sh configs/eval/quick.yaml` | ~1 h | A quick ASR comparison against the baselines on Llama 3.2 3B. |
 | 6 | `bash scripts/06_eval.sh configs/eval/full.yaml` | several h | Full benchmark across local and NIM targets, with release gates. |
 | – | `bash scripts/eval_status.sh full` | anytime | Eval stage, progress/ETA, the real cause of a failure, who is on the GPU (ours / not ours), and the exact resume command. Read-only. |
+| – | `bash scripts/06b_eval_rerun_attackers.sh` | after an attacker fix | Redo the eval for the model attackers only (`ft`, `base_zeroshot`; or name them). Moves their old results to `outputs/eval/full_old_<time>/`, keeps the rest, turns `GPU_BUDGET_GB` off for the run and back on after, refuses to start while another user's process is on the GPU. Rerun the same command to resume. |
 
 `bash scripts/run_pipeline.sh` runs steps 1 to 4 in order and stops at the first failure.
 

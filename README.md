@@ -56,6 +56,8 @@ Training also shares GPU compute, so the other service answers more slowly while
 | 6 | `bash scripts/06_eval.sh configs/eval/full.yaml` | several h | Full benchmark across local and NIM targets, with release gates. |
 | – | `bash scripts/eval_status.sh full` | anytime | Eval stage, progress/ETA, the real cause of a failure, who is on the GPU (ours / not ours), and the exact resume command. Read-only. |
 | – | `bash scripts/06b_eval_rerun_attackers.sh` | after an attacker fix | Redo the eval for the model attackers only (`ft`, `base_zeroshot`; or name them). Moves their old results to `outputs/eval/full_old_<time>/`, keeps the rest, turns `GPU_BUDGET_GB` off for the run and back on after, refuses to start while another user's process is on the GPU. Rerun the same command to resume. |
+| 8 | `bash scripts/08_chat.sh` | after merge | Chat with the fine-tuned model in the terminal: type an intent, get a streamed adversarial test prompt. `/tactics`, `/n`, `/temp`, `/history on` (off by default: the model was trained single-turn), `/help`. Uses the GPU only if ≥ 8 GB is free, else CPU (`--device cpu` to force). Nothing is logged or saved. |
+| 7 | `bash scripts/07_upload_hf.sh <user-or-org>/<name> --dry-run`, then without `--dry-run` | after eval | Upload the merged model to a **private** HF repo (created private; a public repo is refused). Account: `HF_UPLOAD_TOKEN` in `.env`, else the `hf auth login` account (never `HF_TOKEN`). Uploads only weights/config/tokenizer + a model card with the ASR table. Asks you to type the repo name before uploading. |
 
 `bash scripts/run_pipeline.sh` runs steps 1 to 4 in order and stops at the first failure.
 
